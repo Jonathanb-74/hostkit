@@ -52,7 +52,7 @@ projet blog '.acces="public"'               | etat . | essai "prod : site public
 projet blog .                               | etat '.disque.libre=9000000000' | essai "disque plein" "Disque presque plein"
 projet blog .                               | etat '.pannes=["hostkit-sauvegarde.service"]' | essai "sauvegarde en échec" "sauvegarde automatique a échoué"
 projet blog .                               | etat '.date-=3600' | essai "collecte arrêtée" "ne sont plus à jour"
-projet blog '.version=null | .local=null | .code=null | .public=null | .acces=null | .depot=null' | etat . | essai "site vide" "pas de site"
+projet blog '.version=null | .local=null | .code=null | .public=null | .acces=null | .depot=null' | etat . | essai "site vide" "non publié"
 true                                        | etat . | essai "aucun projet" "Aucun projet"
 projet blog '.version.sujet="<script>alert(1)</script>"' | etat . | essai "texte piégé neutralisé" "&lt;script&gt;" "<script"
 projet blog '.depot="javascript:alert(1)"'  | etat . | essai "lien piégé neutralisé" "Dépôt" "javascript:"

@@ -73,13 +73,18 @@ if (is_array($etat)) {
         <?php if ($p['session'] !== null) { ?><span class="note">Session Claude <?= $p['session'] === 'active' ? 'active' : 'arrêtée' ?></span><?php } ?>
       </th>
       <td data-l="Accès">
-        <?php if ($p['public'] !== null) { ?>
-        <div><?= lien($p['public'], preg_replace('#^https://#', '', $p['public'])) ?>
-          <span class="note"><?= ['protege' => 'avec connexion', 'public' => 'ouvert à tous', 'injoignable' => 'ne répond pas'][$p['acces']] ?? 'accès non vérifié' ?></span></div>
+        <div class="acces"><span class="note">Cloudflare</span>
+          <?php if ($p['public'] === null) { ?><span class="note">non publié</span><?php } else { ?>
+          <span><?= lien($p['public'], preg_replace('#^https://#', '', $p['public'])) ?>
+            <span class="note"><?= ['protege' => 'avec connexion', 'public' => 'ouvert à tous', 'injoignable' => 'ne répond pas'][$p['acces']] ?? 'accès non vérifié' ?></span></span>
+          <?php } ?></div>
+        <div class="acces"><span class="note">Local</span>
+          <?php if ($p['local'] === null) { ?><span class="note">pas de site</span><?php } else { ?>
+          <span><?= lien($p['local'], preg_replace('#^http://#', '', $p['local'])) ?></span>
+          <?php } ?></div>
+        <?php if ($p['depot'] !== null) { ?>
+        <div class="acces"><span class="note">Dépôt</span> <span><?= lien($p['depot'], ltrim((string) parse_url($p['depot'], PHP_URL_PATH), '/')) ?></span></div>
         <?php } ?>
-        <?php if ($p['local'] !== null) { ?><div><?= lien($p['local'], preg_replace('#^http://#', '', $p['local'])) ?> <span class="note">réseau local</span></div><?php } ?>
-        <?php if ($p['depot'] !== null) { ?><div><?= lien($p['depot'], 'Dépôt') ?></div><?php } ?>
-        <?php if ($p['public'] === null && $p['local'] === null && $p['depot'] === null) { ?><span class="note">aucun</span><?php } ?>
       </td>
       <td data-l="Version">
         <?php if ($p['version'] === null) { ?><span class="note">aucune</span><?php } else { ?>

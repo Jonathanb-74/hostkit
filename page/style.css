@@ -40,6 +40,7 @@ thead th { padding-block: 6px; color: var(--doux); font-size: 14px; font-weight:
 tbody th { font-size: 17px; font-weight: 650; }
 tbody th .etat, tbody th .note, td[data-l="Version"] .note, td[data-l="Dernière sauvegarde"] .note { display: block; font-weight: 400; }
 td[data-l="Version"] { max-width: 300px; overflow-wrap: anywhere; }
+.acces { display: grid; grid-template-columns: 5.6em 1fr; align-items: baseline; }
 .etat { font-size: 14px; }
 .ok { color: var(--ok); }
 .ko { color: var(--ko); font-weight: 650 !important; }
@@ -56,6 +57,8 @@ footer { padding-block: 32px; color: var(--doux); font-size: 14px; }
   thead { display: none; }
   tr { display: block; padding: 14px 0; border-bottom: 1px solid var(--trait); }
   tbody th, td { display: block; padding: 4px 0; border: 0; }
+  td[data-l="Accès"] { padding-left: 0; }
+  td[data-l="Accès"]::before { display: none; }
   td { display: flow-root; padding-left: 9.5em; max-width: none !important; }
-  td::before { content: attr(data-l); float: left; width: 9em; margin-left: -9.5em; color: var(--doux); font-size: 14px; }
+  td::before { content: attr(data-l); float: left; width: 142px; margin-left: -152px; color: var(--doux); font-size: 14px; }
 }
