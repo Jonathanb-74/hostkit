@@ -8,9 +8,13 @@ Transforme un serveur Ubuntu en plateforme de développement web pilotée par
 - **Une session de management** pour gérer les projets et le serveur en langage courant.
 - **Une publication en ligne protégée** par une page de connexion, si tu as un domaine chez Cloudflare.
 
-> **Projet en cours de développement.** Seul l'usage en serveur de développement est disponible.
-> N'héberge pas de site ouvert au public avec hostkit pour l'instant : les sites ne sont pas
-> encore isolés les uns des autres.
+hostkit s'installe de deux façons :
+
+- **Développement** : une session Claude par projet, pour coder.
+- **[Production](docs/production.md)** : des sites isolés les uns des autres, mis à jour depuis GitHub.
+
+> **Projet jeune.** Le mode production vient d'être ajouté : essaie-le d'abord sur une machine de test.
+> N'ouvre pas au public un serveur installé en mode développement, ses sites ne sont pas isolés.
 
 ## Ce qu'il te faut
 
@@ -106,10 +110,11 @@ Tes réglages, tes projets et tes mots de passe sont conservés.
 
 ## En savoir plus
 
+- [Serveur de production](docs/production.md)
 - [Configurer Cloudflare](docs/cloudflare.md)
 - [Réglages, fichiers et dépannage](docs/reglages.md)
 
 ## À venir
 
-- Isolation de chaque site, pour héberger des sites publics en production.
+- Publication de sites publics, sans page de connexion.
 - Interface web d'administration.
