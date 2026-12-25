@@ -1,0 +1,10 @@
+# Installé par hostkit
+[Unit]
+Description=État du serveur, toutes les 5 minutes (hostkit)
+
+[Timer]
+OnCalendar=*:0/5
+OnBootSec=1min
+
+[Install]
+WantedBy=timers.target

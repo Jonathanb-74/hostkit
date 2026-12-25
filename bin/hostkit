@@ -19,6 +19,8 @@ HOSTKIT_DIR="$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")"
 source "$HOSTKIT_DIR/lib/commun.sh"
 # shellcheck source=../lib/prod.sh
 source "$HOSTKIT_DIR/lib/prod.sh"
+# shellcheck source=../lib/page.sh
+source "$HOSTKIT_DIR/lib/page.sh"
 charger_config
 
 CONF_DIR="$HOME/.config/claude-rc"
@@ -68,6 +70,10 @@ Profil prod :
                                   (--public : sans page de connexion, ouvert à tous)
   hostkit artisan <nom> <commande>
                                   (lance une commande Laravel sous le compte du site)
+
+  hostkit page                    (installe la page web d'état du serveur, en affichage seul)
+  hostkit page publier|retirer    (la met en ligne derrière la page de connexion / l'en retire)
+  hostkit page desactiver
 
   hostkit info [<nom>]           (résumé du projet ; sans nom : projet du dossier courant)
 
@@ -241,6 +247,7 @@ cmd_new() {
     esac
   done
   valider_nom "$nom"
+  [[ "$nom" != "$PAGE_NOM" ]] || die "'$PAGE_NOM' est réservé à la page d'état du serveur"
   [[ "$spawn" == "same-dir" || "$spawn" == "worktree" ]] || die "--spawn : same-dir ou worktree"
   [[ -z "$git_url" || "$git_url" == https://* ]] \
     || die "utilise l'URL HTTPS du dépôt (https://github.com/...), l'accès se fait par token"
@@ -537,10 +544,10 @@ cf_tunnel_ensure() {
     [[ -n "$tok" ]] || die "jeton du tunnel vide"
     # Le jeton passe par l'entrée standard, jamais en argument (visible dans 'ps')
     sudo install -d -m 755 "$(dirname "$CF_JETON_TUNNEL")"
-    printf '%s' "$tok" | sudo install -m 600 /dev/stdin "$CF_JETON_TUNNEL" \
+    printf '%s' "$tok" | ecrire_root 600 "$CF_JETON_TUNNEL" \
       || die "écriture du jeton du tunnel impossible"
     unite=$(rendre systemd/cloudflared.service FICHIER_JETON="$CF_JETON_TUNNEL") || die "modèle cloudflared invalide"
-    printf '%s\n' "$unite" | sudo install -m 644 /dev/stdin /etc/systemd/system/cloudflared.service \
+    printf '%s\n' "$unite" | ecrire_root 644 /etc/systemd/system/cloudflared.service \
       || die "installation du service cloudflared impossible"
     sudo systemctl daemon-reload
     sudo systemctl enable cloudflared >/dev/null 2>&1 || true
@@ -866,7 +873,12 @@ case "$cmd" in
   tunnel)  cmd_tunnel "$@" ;;
   info)    cmd_info "$@" || true ;;
   tunnel-off) cmd_tunnel_off "$@" ;;
+  page)    cmd_page "$@" ;;
   setup)   exiger_installation; verrou; cmd_setup "$@" ;;
   -h|--help|help|"") usage 0 ;;
   *) rouge "commande inconnue : $cmd"; usage 1 ;;
+esac
+
+case "$cmd" in
+  new|remove|web|web-off|db|deploy|workers|sauvegarde|tunnel|tunnel-off|restart|stop) page_rafraichir ;;
 esac

@@ -35,7 +35,11 @@ en_compte() {
       PATH="$r/bin:/usr/local/bin:/usr/bin:/bin" \
       bash -c 'cd "$1" || exit 1; shift; exec "$@"' bash "$r/$sous" "$@" )
 }
-en_site() { local nom="$1"; shift; en_compte "$nom" site "$@"; }
+# Dans le dossier du projet : sous le compte du site en prod, sous l'administrateur sinon
+en_site() {
+  local nom="$1"; shift
+  if est_site "$nom"; then en_compte "$nom" site "$@"; else ( cd "$(dossier_projet "$nom")" && "$@" ); fi
+}
 
 # Test de fichier (-f, -d...) dans un projet, sous le bon compte
 tester() {
@@ -370,9 +374,9 @@ taches_installees() {
 
 # Tâches dont un site Laravel semble avoir besoin (une par ligne)
 taches_utiles() {
-  local nom="$1" sortie
-  en_compte "$nom" . test -f site/vendor/autoload.php || return 0
-  en_compte "$nom" . test -f site/artisan || return 0
+  local nom="$1" sortie dossier; dossier=$(dossier_projet "$nom")
+  tester "$nom" -f "$dossier/vendor/autoload.php" || return 0
+  tester "$nom" -f "$dossier/artisan" || return 0
   # Planificateur : Laravel liste lui-même ses tâches planifiées
   sortie=$(en_site "$nom" php artisan schedule:list 2>/dev/null) || sortie=""
   if grep -q 'Next Due' <<< "$sortie"; then echo scheduler; fi

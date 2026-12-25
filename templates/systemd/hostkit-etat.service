@@ -1,0 +1,10 @@
+# Installé par hostkit
+[Unit]
+Description=État du serveur pour la page web (hostkit)
+
+[Service]
+Type=oneshot
+User=@@UTILISATEUR@@
+ExecStart=/opt/hostkit/bin/hostkit page actualiser
+TimeoutStartSec=180
+Nice=10

@@ -281,7 +281,7 @@ installer_hostkit() {
     local f
     rm -rf "$DEST.nouveau"
     mkdir "$DEST.nouveau"
-    for f in bin lib templates claude docs config.example install.sh README.md; do
+    for f in bin lib templates page claude docs config.example install.sh README.md LICENSE; do
       cp -r "$HOSTKIT_DIR/$f" "$DEST.nouveau/"
     done
     chown -R root:root "$DEST.nouveau"

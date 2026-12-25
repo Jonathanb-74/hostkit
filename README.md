@@ -97,6 +97,18 @@ peuvent l'ouvrir.
 - Réserve ce serveur à hostkit, et protège bien ton compte Claude : il donne accès au serveur.
 - Tes mots de passe et jetons restent sur le serveur, jamais dans ce dépôt.
 
+## Voir l'état du serveur sur une page web
+
+```bash
+hostkit page           # installe la page
+hostkit page publier   # la met en ligne, derrière la page de connexion Cloudflare
+```
+
+Elle montre les projets et leurs liens, les tâches de fond, les sauvegardes et ce qui demande ton
+attention. Elle ne peut rien modifier. Sans publication, elle ne s'ouvre que depuis le serveur.
+
+Pour la retirer d'internet : `hostkit page retirer`. Pour la supprimer : `hostkit page desactiver`.
+
 ## Mettre à jour hostkit
 
 Dans le dossier téléchargé à l'installation :
@@ -116,7 +128,7 @@ Tes réglages, tes projets et tes mots de passe sont conservés.
 
 ## À venir
 
-- Interface web d'administration.
+- Actions depuis la page web : mettre à jour un site, lancer une sauvegarde.
 
 ## Licence
 

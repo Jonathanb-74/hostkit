@@ -11,6 +11,15 @@ vert()  { printf '\e[32m%s\e[0m\n' "$*"; }
 info()  { printf '→ %s\n' "$*"; }
 die()   { rouge "Erreur : $*"; exit 1; }
 
+# ecrire_root <mode> <destination> : écrit l'entrée standard dans un fichier de root, d'un seul coup.
+# Pas de 'install /dev/stdin' : sur Ubuntu 26.04, il échoue si le fichier existe déjà.
+ecrire_root() {
+  # shellcheck disable=SC2016
+  sudo sh -c 'umask 077; t=$(mktemp "$2.XXXXXX") || exit 1
+    if cat > "$t" && chmod "$1" "$t" && mv "$t" "$2"; then exit 0; fi
+    rm -f "$t"; exit 1' sh "$1" "$2"
+}
+
 # ------------------------------------------------------------ configuration --
 # Valeurs par défaut, puis fichier de configuration, puis valeurs déduites.
 # Ces variables sont utilisées par les scripts appelants.

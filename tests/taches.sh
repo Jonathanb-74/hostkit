@@ -24,7 +24,7 @@ en_site() {
     *) ( cd "$t/site" && "$@" ) ;;
   esac
 }
-en_compte() { shift 2; ( cd "$t" && "$@" ); }
+tester() { test "$2" "$3"; }
 fichier_programmes() { echo "$t/programmes.conf"; }
 dossier_projet() { echo "$t/site"; }
 conf_get() { echo "$WS"; }
