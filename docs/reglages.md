@@ -67,4 +67,5 @@ conservés, et `projet` continue de fonctionner comme alias de `hostkit`.
 ```bash
 tests/rendu.sh
 tests/confiance.sh
+tests/apache.sh
 ```

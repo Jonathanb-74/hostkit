@@ -60,8 +60,10 @@ if [[ "${1:-}" == "--existant" ]]; then
     [[ -f "$etat/$nom.env" ]] || continue
     racine=$(lire "$nom" WEB_ROOT)
     docroot="$PROJETS_DIR/$nom"; [[ "$racine" == "." ]] || docroot+="/$racine"
+    # Seul écart voulu avec 'projet' : le blocage des fichiers cachés
     comparer "vhost $nom" "$(sans_commentaire < "$site")" \
-      "$(rendre_vhost "$nom" "$docroot" "$(lire "$nom" WEB_ALIASES)" "$(lire "$nom" WEB_WS_PROXY)" | sans_commentaire)"
+      "$(rendre_vhost "$nom" "$docroot" "$(lire "$nom" WEB_ALIASES)" "$(lire "$nom" WEB_WS_PROXY)" \
+         | sans_commentaire | sed '/# Fichiers et dossiers cachés/,/^$/d')"
   done
 
   # Workers Laravel : projets qui ont planificateur, file d'attente et Reverb
