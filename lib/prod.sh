@@ -347,6 +347,15 @@ cmd_deploy() {
   deployer "$nom" "$verifier" "$force" "$vers"
 }
 
+# Commande Laravel ponctuelle, sous le compte et avec le PHP du site
+cmd_artisan() {
+  local nom="${1:-}"; shift || true
+  prerequis; exiger_site "$nom"
+  en_site "$nom" test -f artisan || die "'$nom' n'est pas un site Laravel"
+  (( $# )) || die "indique la commande, ex. : hostkit artisan $nom migrate:status"
+  en_site "$nom" php artisan "$@"
+}
+
 # ------------------------------------------------------- tâches de fond --
 fichier_programmes() { printf '/etc/supervisor/conf.d/hostkit-%s.conf' "$1"; }
 

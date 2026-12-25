@@ -64,6 +64,8 @@ Profil prod :
   hostkit deploy <nom> [--force]  (sauvegarde, met à jour depuis GitHub et contrôle le site)
   hostkit deploy <nom> --vers <commit>
                                   (revient à une version du code ; la base n'est pas restaurée)
+  hostkit artisan <nom> <commande>
+                                  (lance une commande Laravel sous le compte du site)
 
   hostkit info [<nom>]           (résumé du projet ; sans nom : projet du dossier courant)
 
@@ -809,6 +811,7 @@ case "$cmd" in
   web-off) cmd_web_off "$@" ;;
   db)      cmd_db "$@" ;;
   deploy)  cmd_deploy "$@" ;;
+  artisan) cmd_artisan "$@" ;;
   workers) cmd_workers "$@" ;;
   sauvegarde) cmd_sauvegarde "$@" ;;
   tunnel)  cmd_tunnel "$@" ;;

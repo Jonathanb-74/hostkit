@@ -27,6 +27,8 @@ hostkit new blog --git https://github.com/moi/blog --web --db
   ```bash
   sudo -u web-blog nano /srv/www/blog/site/.env
   ```
+- **Première installation** : certains projets ont une commande à lancer une fois, par exemple
+  `hostkit artisan blog db:seed --force`. Regarde leur README.
 - **Tâches de fond Laravel** : `hostkit workers blog scheduler worker`
 
 ## Mettre à jour un site
