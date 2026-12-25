@@ -168,9 +168,8 @@ attendre_demarrage() {
     contenu=$(pane "$nom")
 
     # Questions du premier lancement : on y répond une seule fois chacune
-    if (( ! r_trust )) && grep -qiE 'Trust .*\[y/N\]' <<<"$contenu"; then
-      info "Confiance dans le dossier : réponse 'y'"
-      tmux -L "$nom" send-keys -t "$nom" y Enter; r_trust=1; continue
+    if (( ! r_trust )) && repondre_confiance "$nom" "$contenu"; then
+      r_trust=1; continue
     fi
     if (( ! r_rc )) && grep -qi 'Enable Remote Control' <<<"$contenu"; then
       info "Activation de Remote Control : réponse 'y'"
