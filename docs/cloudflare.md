@@ -45,3 +45,6 @@ hostkit tunnel blog
 
 L'adresse s'affiche à la fin, par exemple `https://blog-dev.example.net`. Elle peut mettre une ou
 deux minutes à fonctionner.
+
+Les journaux d'accès Apache montrent l'adresse réelle des visiteurs. S'ils n'affichent que `127.0.0.1`,
+le site date d'une ancienne version de hostkit : mets hostkit à jour, puis lance `hostkit web blog`.
