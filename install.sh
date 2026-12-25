@@ -24,7 +24,7 @@ CHANGE=0     # 1 si le dernier installer_fichier a modifié quelque chose
 usage() {
   cat <<'EOF'
 Usage : sudo ./install.sh [options]
-  --profil dev|prod   profil du serveur (prod : disponible à l'étape 2)
+  --profil dev|prod   serveur de développement ou de production
   --user <nom>        administrateur : sessions Claude, sudo sans mot de passe
   --dry-run           affiche ce qui serait fait, sans rien modifier (sans sudo)
   --non-interactif    ne pose aucune question (valeurs par défaut, secrets à compléter)
@@ -157,12 +157,16 @@ configurer() {
     demander PROFIL "Profil (dev ou prod)" '^(dev|prod)$'
   fi
   case "$PROFIL" in
-    dev)  ;;
-    prod) die "le profil prod attend l'isolation PHP par projet (étape 2) : pas encore disponible" ;;
+    dev|prod) ;;
     *)    die "profil inconnu : '$PROFIL' (dev ou prod)" ;;
   esac
   if [[ ! -f "$HOSTKIT_CONF" ]]; then
-    demander ADMIN_USER     "Administrateur (sessions Claude, sudo)"     '^[a-z_][a-z0-9_-]{0,31}$'
+    if [[ "$PROFIL" == "prod" ]]; then
+      WEB_DOMAIN="prod.local"; CF_SUFFIX=""; CF_POLICY="prod-acces"; CF_APP_PREFIX="prod - "
+      demander RESEAU_LOCAL "Réseau autorisé à ouvrir les sites en direct, ex. 192.168.1.0/24 (vide : aucun)" \
+        '^([0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2})?$'
+    fi
+    demander ADMIN_USER    "Administrateur (sessions Claude, sudo)"     '^[a-z_][a-z0-9_-]{0,31}$'
     demander WEB_DOMAIN     "Domaine local des sites"                    '^[a-z0-9.-]+$'
     demander PHP_VERSION    "Version de PHP"                             '^[0-9]+\.[0-9]+$'
     demander CF_ZONE        "Zone Cloudflare (vide : pas de publication)" '^[a-z0-9.-]*$'
@@ -204,6 +208,7 @@ installer_paquets() {
     "php$PHP_VERSION-sqlite3" "php$PHP_VERSION-xml" "php$PHP_VERSION-zip"
     composer nodejs npm tmux jq git curl ca-certificates openssl unattended-upgrades cloudflared
   )
+  if [[ "$PROFIL" == "prod" ]]; then voulus+=(ufw openssh-client); fi
   for p in "${voulus[@]}"; do
     [[ "$(dpkg-query -W -f='${db:Status-Status}' "$p" 2>/dev/null)" == "installed" ]] || manquants+=("$p")
   done
@@ -256,6 +261,11 @@ installer_admin() {
   for d in "$PROJETS_DIR" "$PROJETS_DIR/mgmt" "$ADMIN_HOME/.config" "$ADMIN_HOME/.config/claude-rc" "$ADMIN_HOME/.claude"; do
     [[ -d "$d" ]] || ex install -d -m 755 -o "$ADMIN_USER" -g "$ADMIN_USER" "$d"
   done
+  if [[ "$PROFIL" == "prod" ]]; then
+    # Chaque site a son dossier et son compte ; rien n'est servi depuis celui de l'administrateur
+    [[ -d "$WWW_DIR" ]] || ex install -d -m 755 "$WWW_DIR"
+    return 0
+  fi
   # Apache doit pouvoir traverser le dossier personnel (sans pouvoir le lister)
   if [[ -d "$ADMIN_HOME" ]] && (( ! (8#$(stat -c %a "$ADMIN_HOME") & 1) )); then ex chmod o+x "$ADMIN_HOME"; fi
 }
@@ -293,6 +303,9 @@ installer_hostkit() {
 # --------------------------------------------------------------- 6. secrets --
 configurer_mariadb() {
   local cnf="$ADMIN_HOME/.my.cnf" mdp existe
+  if [[ "$PROFIL" == "prod" ]]; then
+    info "Profil prod : chaque site reçoit ses propres identifiants MariaDB à sa création"; return 0
+  fi
   if [[ -f "$cnf" ]]; then info "Identifiants MariaDB déjà présents : $cnf"; return 0; fi
   if (( SIMULATION )); then
     printf "  [simulation] créer l'utilisateur MariaDB %s et %s (600)\n" "$ADMIN_USER" "$cnf"; return 0
@@ -345,8 +358,11 @@ configurer_services() {
     info "Modules Apache déjà actifs"
   fi
 
-  rendre_pool > "$TMP/pool.conf"
-  installer_fichier "$TMP/pool.conf" "$pool" 644 root
+  CHANGE=0
+  if [[ "$PROFIL" == "dev" ]]; then
+    rendre_pool > "$TMP/pool.conf"
+    installer_fichier "$TMP/pool.conf" "$pool" 644 root
+  fi
   if (( CHANGE )); then
     if (( ! SIMULATION )) && ! sortie=$("php-fpm$PHP_VERSION" -t 2>&1); then
       restaurer_fichier "$pool"
@@ -362,6 +378,25 @@ configurer_services() {
       ex systemctl enable --now "$m"
     fi
   done
+  if [[ "$PROFIL" == "prod" ]]; then configurer_prod; fi
+}
+
+# Pare-feu et sauvegarde quotidienne, en prod seulement
+configurer_prod() {
+  local port ports modif=0
+  # Port SSH autorisé AVANT l'activation, pour ne pas couper l'accès au serveur
+  ports=$(sshd -T 2>/dev/null | awk '$1 == "port" {print $2}') || true
+  for port in ${ports:-22}; do ex ufw allow "$port/tcp" comment SSH; done
+  if [[ -n "$RESEAU_LOCAL" ]]; then ex ufw allow from "$RESEAU_LOCAL" to any port 80 proto tcp comment "Sites en direct"; fi
+  ex ufw --force enable
+
+  rendre systemd/hostkit-sauvegarde.service UTILISATEUR="$ADMIN_USER" > "$TMP/sauvegarde.service"
+  installer_fichier "$TMP/sauvegarde.service" /etc/systemd/system/hostkit-sauvegarde.service 644 root
+  modif=$CHANGE
+  installer_fichier "$MODELES_DIR/systemd/hostkit-sauvegarde.timer" /etc/systemd/system/hostkit-sauvegarde.timer 644 root
+  if (( modif || CHANGE )); then ex systemctl daemon-reload; fi
+  ex systemctl enable --now hostkit-sauvegarde.timer
+  A_FAIRE+=("Copier régulièrement /var/backups/hostkit hors de ce serveur (ou sauvegarder toute la VM)")
 }
 
 # ---------------------------------------------------------------- 8. Claude --
@@ -390,7 +425,9 @@ installer_claude() {
   fi
 
   rendre ../claude/CLAUDE.global.md PHP_VERSION="$PHP_VERSION" > "$TMP/global.md"
-  rendre ../claude/CLAUDE.mgmt.md ADMIN_USER="$ADMIN_USER" PROJETS_DIR="$PROJETS_DIR" \
+  local mgmt="CLAUDE.mgmt.md"
+  if [[ "$PROFIL" == "prod" ]]; then mgmt="CLAUDE.mgmt.prod.md"; fi
+  rendre "../claude/$mgmt" ADMIN_USER="$ADMIN_USER" PROJETS_DIR="$PROJETS_DIR" WWW_DIR="$WWW_DIR" \
     CF_SUFFIX="$CF_SUFFIX" CF_ZONE="${CF_ZONE:-<zone non configurée>}" > "$TMP/mgmt.md"
   installer_fichier_claude "$TMP/global.md" "$ADMIN_HOME/.claude/CLAUDE.md"
   installer_fichier_claude "$HOSTKIT_DIR/claude/settings.json" "$ADMIN_HOME/.claude/settings.json"
@@ -417,7 +454,8 @@ bilan() {
     for s in apache2 "php$PHP_VERSION-fpm" mariadb supervisor; do
       if systemctl is-active --quiet "$s"; then vert "$s : actif"; else rouge "$s : inactif (journalctl -u $s)"; fi
     done
-    if [[ -S "$PHP_SOCK" ]]; then vert "Socket PHP : $PHP_SOCK"; else rouge "Socket PHP absent : $PHP_SOCK"; fi
+    if [[ "$PROFIL" == "prod" ]]; then ufw status | head -n 1
+    elif [[ -S "$PHP_SOCK" ]]; then vert "Socket PHP : $PHP_SOCK"; else rouge "Socket PHP absent : $PHP_SOCK"; fi
     [[ ! -d "$SAUVEGARDES" ]] || info "Fichiers remplacés sauvegardés dans $SAUVEGARDES"
   fi
   if (( ${#A_FAIRE[@]} )); then

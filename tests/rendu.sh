@@ -38,7 +38,7 @@ if rendre php-fpm/pool.conf POOL=x >/dev/null 2>&1; then ko "paramètre manquant
 
 for m in laravel-scheduler laravel-worker laravel-reverb demon-php; do
   if rendre "supervisor/$m.conf" NOM=blog DOSSIER=/srv/blog UTILISATEUR=dev PHP_VERSION=8.5 PORT=8080 \
-      SCRIPT=bin/x.php >/dev/null; then ok "modèle supervisor $m"; else ko "modèle supervisor $m"; fi
+      SCRIPT=bin/x.php JOURNAL=/tmp/x.log ARRET_MAX=3600 >/dev/null; then ok "modèle supervisor $m"; else ko "modèle supervisor $m"; fi
 done
 
 # ----------------------------------------------------------------- existant --
@@ -71,8 +71,10 @@ if [[ "${1:-}" == "--existant" ]]; then
     grep -q -- '-reverb\]' "$f" 2>/dev/null || continue
     nom=$(basename "$f" .conf)
     p=(NOM="$nom" DOSSIER="$PROJETS_DIR/$nom" UTILISATEUR="$ADMIN_USER" PHP_VERSION="$PHP_VERSION"
-       PORT="$(lire "$nom" WEB_WS_PROXY)")
-    rendu=$(for m in scheduler worker reverb; do rendre "supervisor/laravel-$m.conf" "${p[@]}"; done)
+       PORT="$(lire "$nom" WEB_WS_PROXY)" ARRET_MAX=3600)
+    rendu=$(for m in scheduler worker reverb; do
+      rendre "supervisor/laravel-$m.conf" "${p[@]}" JOURNAL="$PROJETS_DIR/$nom/storage/logs/$m.log"
+    done)
     comparer "workers supervisor $nom" "$(grep -v -e '^;' -e '^$' "$f")" "$(grep -v -e '^;' -e '^$' <<<"$rendu")"
   done
 fi

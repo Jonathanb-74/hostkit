@@ -7,7 +7,7 @@
 
 # --- Profil -------------------------------------------------------------------
 # dev  : les sites tournent sous l'utilisateur administrateur (pool PHP commun).
-# prod : un utilisateur isolé par projet. Disponible à l'étape 2 ; refusé d'ici là.
+# prod : un compte isolé par site, mis à jour depuis GitHub avec 'hostkit deploy'.
 PROFIL="dev"
 
 # --- Utilisateur et dossiers --------------------------------------------------
@@ -26,6 +26,14 @@ PHP_VERSION="8.5"
 # Socket du pool PHP-FPM. Vide = /run/php/php<PHP_VERSION>-fpm-<ADMIN_USER>.sock
 PHP_SOCK=""
 
+# --- Production ---------------------------------------------------------------
+# Dossier des sites : <WWW_DIR>/<site>/site
+WWW_DIR="/srv/www"
+# Durée de conservation des sauvegardes de bases, en jours
+SAUVEGARDE_JOURS="14"
+# Réseau autorisé à ouvrir les sites sans passer par Cloudflare, ex. 192.168.1.0/24
+RESEAU_LOCAL=""
+
 # --- Cloudflare (publication, facultatif) -------------------------------------
 # Nom public : <projet><CF_SUFFIX>.<CF_ZONE>, par exemple blog-dev.example.net
 CF_ZONE="example.net"
@@ -37,7 +45,7 @@ CF_TUNNEL_NAME="vm-dev"
 # Préfixe du nom des applications Access
 CF_APP_PREFIX="dev - "
 
-# --- Exemple pour un serveur de production (étape 2) --------------------------
+# --- Exemple pour un serveur de production ------------------------------------
 # PROFIL="prod"
 # ADMIN_USER="admin"
 # WEB_DOMAIN="srv1.example.net"

@@ -1,0 +1,9 @@
+# Installé par hostkit
+[Unit]
+Description=Sauvegarde des bases des sites (hostkit)
+After=mariadb.service
+
+[Service]
+Type=oneshot
+User=@@UTILISATEUR@@
+ExecStart=/opt/hostkit/bin/hostkit sauvegarde --tous

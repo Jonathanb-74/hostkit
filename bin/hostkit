@@ -11,11 +11,14 @@
 set -euo pipefail
 
 # Les outils Apache (apache2ctl, a2ensite) sont dans /usr/sbin, absent du PATH des services
-export PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
+# et claude dans ~/.local/bin, absent hors d'une connexion interactive (tâches planifiées)
+export PATH="$PATH:$HOME/.local/bin:/usr/local/sbin:/usr/sbin:/sbin"
 
 HOSTKIT_DIR="$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")"
 # shellcheck source=../lib/commun.sh
 source "$HOSTKIT_DIR/lib/commun.sh"
+# shellcheck source=../lib/prod.sh
+source "$HOSTKIT_DIR/lib/prod.sh"
 charger_config
 
 CONF_DIR="$HOME/.config/claude-rc"
@@ -50,7 +53,19 @@ Usage :
   hostkit tunnel <nom>            (publie https://<nom><suffixe>.<zone> via Cloudflare Tunnel + Access)
   hostkit tunnel-off <nom>        (retire la publication : DNS, route du tunnel, app Access)
 
-  hostkit info [<nom>]            (résumé du projet ; sans nom : projet du dossier courant)
+  hostkit workers <nom> scheduler|worker|reverb|demon:<script.php>...
+                                  (installe les tâches de fond ; - pour les retirer)
+  hostkit sauvegarde <nom>|--tous (sauvegarde la base et le .env)
+
+Profil prod :
+  hostkit new <nom> --git <url-https> [--web] [--db] [--php <version>]
+                                  (crée le compte du site, son PHP, sa base, puis le met en service)
+  hostkit deploy <nom> --verifier (montre ce qui changerait, sans rien modifier)
+  hostkit deploy <nom> [--force]  (sauvegarde, met à jour depuis GitHub et contrôle le site)
+  hostkit deploy <nom> --vers <commit>
+                                  (revient à une version du code ; la base n'est pas restaurée)
+
+  hostkit info [<nom>]           (résumé du projet ; sans nom : projet du dossier courant)
 
   hostkit setup [--bascule]       (installe / met à jour le service des sessions ;
                                    --bascule : remplace celui de l'ancien 'projet')
@@ -207,14 +222,15 @@ attendre_demarrage() {
 
 # ---------------------------------------------------------------------- new --
 cmd_new() {
-  local nom="" git_url="" spawn="same-dir" web=0 db=0 root="" aliases=()
+  local nom="" git_url="" spawn="same-dir" web=0 db=0 root="" php="" aliases=()
   while (( $# )); do
     case "$1" in
       --git)   git_url="${2:-}"; [[ -n "$git_url" ]] || die "--git attend une URL"; shift 2 ;;
       --spawn) spawn="${2:-}"; shift 2 ;;
       --web)   web=1; shift ;;
       --db)    db=1; shift ;;
-      --root)  root="${2:-}"; web=1; shift 2 ;;
+      --php)   php="${2:-}"; [[ -n "$php" ]] || die "--php attend une version (ex. 8.5)"; shift 2 ;;
+      --root) root="${2:-}"; web=1; shift 2 ;;
       --alias) aliases+=("${2:-}"); web=1; shift 2 ;;
       -*)      die "option inconnue : $1" ;;
       *)       [[ -z "$nom" ]] || die "un seul nom de projet attendu"; nom="$1"; shift ;;
@@ -227,7 +243,13 @@ cmd_new() {
 
   [[ -z "$root" ]] || valider_root "$root"
   local a; for a in "${aliases[@]}"; do valider_domaine "$a"; done
-  if (( web )); then prerequis_web; fi
+  if est_site "$nom"; then
+    prerequis; verrou
+    new_site "$nom" "$git_url" "$php" "$web" "$db" "$root" "$(IFS=,; echo "${aliases[*]}")"
+    return 0
+  fi
+  [[ -z "$php" ]] || die "--php est réservé au profil prod (en dev, tous les projets partagent PHP $PHP_VERSION)"
+  if (( web )); then prerequis_web "$nom"; fi
   if (( db )); then prerequis_db; fi
 
   prerequis
@@ -301,7 +323,8 @@ valider_port() {
 
 prerequis_web() {
   command -v apache2ctl >/dev/null || die "Apache n'est pas installé"
-  [[ -S "$PHP_SOCK" ]] || die "socket PHP-FPM introuvable : $PHP_SOCK (vérifie PHP_VERSION et PHP_SOCK dans $HOSTKIT_CONF)"
+  local sock; sock=$(socket_projet "$1")
+  [[ -S "$sock" ]] || die "socket PHP-FPM introuvable : $sock (vérifie PHP_VERSION et PHP_SOCK dans $HOSTKIT_CONF)"
   apache2ctl -M 2>/dev/null | grep -q proxy_fcgi \
     || die "module Apache proxy_fcgi inactif (sudo a2enmod proxy_fcgi setenvif rewrite headers)"
 }
@@ -315,16 +338,20 @@ prerequis_db() {
 
 # Crée ou met à jour le site Apache du projet. Restaure l'ancien en cas d'erreur.
 do_web() {
-  local nom="$1" dir="$PROJETS_DIR/$1" root="${2:-}" aliases="${3:-}" docroot site tmp sortie ws_port
-  [[ -d "$dir" ]] || die "projet '$nom' introuvable ($dir)"
+  local nom="$1" dir root="${2:-}" aliases="${3:-}" docroot site tmp sortie ws_port
+  dir=$(dossier_projet "$nom")
+  tester "$nom" -d "$dir" || die "projet '$nom' introuvable ($dir)"
 
   [[ -n "$root" ]] || root=$(conf_get "$nom" WEB_ROOT)
   if [[ -z "$root" ]]; then
-    if [[ -f "$dir/artisan" || -d "$dir/public" ]]; then root="public"; else root="."; fi
+    if tester "$nom" -f "$dir/artisan" || tester "$nom" -d "$dir/public"; then root="public"; else root="."; fi
   fi
   valider_root "$root"
   if [[ "$root" == "." ]]; then docroot="$dir"; else docroot="$dir/$root"; fi
-  if [[ ! -d "$docroot" ]]; then mkdir -p "$docroot"; info "Dossier web créé : $docroot"; fi
+  if ! tester "$nom" -d "$docroot"; then
+    if est_site "$nom"; then die "dossier web absent du dépôt : $root"; fi
+    mkdir -p "$docroot"; info "Dossier web créé : $docroot"
+  fi
 
   if [[ "$aliases" == "-" ]]; then aliases=""
   elif [[ -z "$aliases" ]]; then aliases=$(conf_get "$nom" WEB_ALIASES); fi
@@ -336,7 +363,7 @@ do_web() {
   fi
   site=$(site_fichier "$nom")
   tmp=$(mktemp)
-  rendre_vhost "$nom" "$docroot" "$aliases" "$ws_port" > "$tmp" || die "modèle de vhost invalide"
+  PHP_SOCK=$(socket_projet "$nom") rendre_vhost "$nom" "$docroot" "$aliases" "$ws_port" > "$tmp" || die "modèle de vhost invalide"
 
   if [[ -f "$site" ]] && cmp -s "$tmp" "$site" && site_actif "$nom"; then
     rm -f "$tmp"; info "Site Apache déjà à jour"
@@ -384,7 +411,7 @@ cmd_web() {
   [[ -z "$root" ]] || valider_root "$root"
   for a in "${aliases[@]}"; do valider_domaine "$a"; done
   [[ -z "$ws" || "$ws" == "-" ]] || valider_port "$ws"
-  prerequis; prerequis_web; verrou
+  prerequis; prerequis_web "$nom"; verrou
   # --ws-proxy <port> : active le relais WebSocket ; --ws-proxy - : le retire
   if [[ "$ws" == "-" ]]; then conf_set "$nom" WEB_WS_PROXY ""
   elif [[ -n "$ws" ]]; then conf_set "$nom" WEB_WS_PROXY "$ws"; fi
@@ -417,6 +444,7 @@ do_db() {
 
 cmd_db() {
   valider_nom "${1:-}"
+  if est_site "$1"; then prerequis; exiger_site "$1"; verrou; creer_base_site "$1"; return 0; fi
   [[ -d "$PROJETS_DIR/$1" ]] || die "projet '$1' introuvable"
   prerequis_db; verrou; do_db "$1"
 }
@@ -588,8 +616,9 @@ cf_access_del() {
 cmd_tunnel() {
   valider_nom "${1:-}"
   local nom="$1" host al
-  [[ -d "$PROJETS_DIR/$nom" ]] || die "projet '$nom' introuvable"
-  prerequis; prerequis_web; cf_init; verrou
+  prerequis
+  tester "$nom" -d "$(dossier_projet "$nom")" || die "projet '$nom' introuvable"
+  prerequis_web "$nom"; cf_init; verrou
   host=$(cf_hostname "$nom")
   valider_domaine "$host"
   cf_dns_check "$host"
@@ -686,37 +715,52 @@ cmd_info() {
 # --------------------------------------------------------- autres commandes --
 cmd_list() {
   printf '%-16s %-9s %-9s %-9s %-26s %-14s %s\n' PROJET SERVICE DEMARRAGE MODE WEB BASE PUBLIC
-  local d nom mode web base pub
+  local d nom mode web base pub dossiers
   shopt -s nullglob
-  for d in "$PROJETS_DIR"/*/; do
+  dossiers=("$PROJETS_DIR"/*/)
+  if [[ "$PROFIL" == "prod" ]]; then dossiers+=("$WWW_DIR"/*/); fi
+  for d in "${dossiers[@]}"; do
     nom=$(basename "$d")
     mode=$(conf_get "$nom" SPAWN_MODE)
+    if est_site "$nom"; then mode="PHP $(php_site "$nom")"; fi
     if site_actif "$nom"; then web="$nom.$WEB_DOMAIN"; else web="-"; fi
     base=$(conf_get "$nom" DB)
     pub=$(conf_get "$nom" TUNNEL)
-    printf '%-16s %-9s %-9s %-9s %-26s %-14s %s\n' "$nom" "$(etat "$nom")" "$(activation "$nom")" \
-      "${mode:--}" "$web" "${base:--}" "${pub:+https://$pub}"
+    if est_site "$nom"; then
+      # Pas de session Claude par site en prod
+      printf '%-16s %-9s %-9s ' "$nom" site -
+    else
+      printf '%-16s %-9s %-9s ' "$nom" "$(etat "$nom")" "$(activation "$nom")"
+    fi
+    printf '%-9s %-26s %-14s %s\n' "${mode:--}" "$web" "${base:--}" "${pub:+https://$pub}"
   done
 }
 
 cmd_status() {
   valider_nom "${1:-}"
+  if est_site "$1"; then status_site "$1"; return 0; fi
   systemctl status "$(service "$1")" --no-pager -n 5 || true
   echo; echo "--- Fenêtre Remote Control ---"
   pane "$1" 40 | grep -v '^[[:space:]]*$' | tail -15
 }
 
-cmd_logs()   { valider_nom "${1:-}"; pane "$1" 500 | grep -v '^[[:space:]]*$'; }
+refuser_site() { ! est_site "$1" || die "'$1' est un site de prod, sans session Claude"; }
+
+cmd_logs() {
+  valider_nom "${1:-}"
+  if est_site "$1"; then logs_site "$1"; return 0; fi
+  pane "$1" 500 | grep -v '^[[:space:]]*$'
+}
 
 cmd_attach() {
-  valider_nom "${1:-}"
+  valider_nom "${1:-}"; refuser_site "$1"
   echo "Pour te détacher sans rien arrêter : Ctrl+B puis D"
   sleep 1
   exec tmux -L "$1" attach -t "$1"
 }
 
 cmd_restart() {
-  valider_nom "${1:-}"; prerequis; verrou
+  valider_nom "${1:-}"; refuser_site "$1"; prerequis; verrou
   sudo systemctl restart "$(service "$1")"
   attendre_demarrage "$1"
 }
@@ -729,7 +773,7 @@ garde_protege() {
 }
 
 cmd_stop() {
-  valider_nom "${1:-}"; garde_protege "$1" "${2:-}"; prerequis; verrou
+  valider_nom "${1:-}"; refuser_site "$1"; garde_protege "$1" "${2:-}"; prerequis; verrou
   sudo systemctl stop "$(service "$1")"
   vert "Projet '$1' arrêté (il redémarrera au prochain boot ; 'hostkit remove' pour le désactiver)"
 }
@@ -738,6 +782,7 @@ cmd_remove() {
   valider_nom "${1:-}"; garde_protege "$1" "${2:-}"; prerequis
   # Publication Cloudflare retirée d'abord (s'arrête en cas d'échec, rien n'est encore modifié)
   if [[ -n "$(conf_get "$1" TUNNEL)" ]]; then cf_init; verrou; do_tunnel_off "$1"; else verrou; fi
+  if est_site "$1"; then remove_site "$1"; return 0; fi
   sudo systemctl disable --now "$(service "$1")" 2>/dev/null || true
   local base; base=$(conf_get "$1" DB)
   if [[ -f "$(site_fichier "$1")" ]]; then
@@ -763,6 +808,9 @@ case "$cmd" in
   web)     cmd_web "$@" ;;
   web-off) cmd_web_off "$@" ;;
   db)      cmd_db "$@" ;;
+  deploy)  cmd_deploy "$@" ;;
+  workers) cmd_workers "$@" ;;
+  sauvegarde) cmd_sauvegarde "$@" ;;
   tunnel)  cmd_tunnel "$@" ;;
   info)    cmd_info "$@" || true ;;
   tunnel-off) cmd_tunnel_off "$@" ;;

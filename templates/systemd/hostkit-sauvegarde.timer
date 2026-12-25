@@ -1,0 +1,11 @@
+# Installé par hostkit
+[Unit]
+Description=Sauvegarde quotidienne des bases des sites (hostkit)
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -24,6 +24,9 @@ charger_config() {
   WEB_DOMAIN="dev.local"
   PHP_VERSION="8.5"
   PHP_SOCK=""
+  WWW_DIR="/srv/www"
+  SAUVEGARDE_JOURS="14"
+  RESEAU_LOCAL=""
   CF_ZONE=""
   CF_SUFFIX=""
   CF_POLICY="dev-acces"
@@ -64,13 +67,19 @@ rendre() {
 # rendre_vhost <nom> <docroot> <alias séparés par des virgules> <port websocket>
 rendre_vhost() {
   local nom="$1" docroot="$2" aliases="$3" ws_port="$4" ligne_alias="" bloc_ws=""
+  local options="-Indexes +FollowSymLinks" surcharge="All"
+  if [[ "$PROFIL" == "prod" ]]; then
+    # Un site ne doit pas pouvoir servir les fichiers d'un autre par un lien symbolique
+    options="-Indexes -FollowSymLinks +SymLinksIfOwnerMatch"
+    surcharge="AuthConfig FileInfo Indexes Limit Options=Indexes,MultiViews,SymLinksIfOwnerMatch"
+  fi
   [[ -z "$aliases" ]] || ligne_alias="    ServerAlias ${aliases//,/ }"
   if [[ -n "$ws_port" ]]; then
     bloc_ws=$(rendre apache/vhost-websocket.conf PORT="$ws_port") || return 1
     bloc_ws+=$'\n'
   fi
   rendre apache/vhost.conf NOM="$nom" DOMAINE="$WEB_DOMAIN" DOCROOT="$docroot" \
-    PHP_SOCK="$PHP_SOCK" LIGNE_ALIAS="$ligne_alias" BLOC_WS="$bloc_ws"
+    OPTIONS="$options" SURCHARGE="$surcharge" PHP_SOCK="$PHP_SOCK" LIGNE_ALIAS="$ligne_alias" BLOC_WS="$bloc_ws"
 }
 
 # rendre_service_rc <chemin de claude-rc-loop>
