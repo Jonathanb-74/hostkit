@@ -117,3 +117,7 @@ Tes réglages, tes projets et tes mots de passe sont conservés.
 ## À venir
 
 - Interface web d'administration.
+
+## Licence
+
+[MIT](LICENSE) : utilisation, modification et partage libres, sans garantie.
