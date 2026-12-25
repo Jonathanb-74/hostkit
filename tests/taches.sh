@@ -29,6 +29,8 @@ fichier_programmes() { echo "$t/programmes.conf"; }
 dossier_projet() { echo "$t/site"; }
 conf_get() { echo "$WS"; }
 
+taches_declarees() { echo "$DECLARE"; }; DECLARE=""
+
 echecs=0
 essai() {
   local titre="$1" attendu="$2" obtenu
@@ -53,4 +55,19 @@ printf '[program:blog-scheduler]\ncommand=x\n[program:blog]\ncommand=/usr/bin/ph
 essai "conserve les tâches installées" "hostkit workers blog scheduler demon:bin/demon.php worker reverb"
 printf '[program:blog-%s]\ncommand=x\n' scheduler worker reverb > "$t/programmes.conf"
 essai "tout est déjà lancé" ""
+
+# Le projet déclare ses tâches : on ne devine plus rien
+mkdir "$t/site/.git"; rm "$t/programmes.conf"
+DECLARE="scheduler demon:bin/collecte.php"
+essai "tâches déclarées" "hostkit workers blog scheduler demon:bin/collecte.php"
+printf '[program:blog]\ncommand=/usr/bin/php8.5 %s/bin/collecte.php\n' "$t/site" > "$t/programmes.conf"
+essai "démon déjà lancé" "hostkit workers blog demon:bin/collecte.php scheduler"
+DECLARE="aucune"
+essai "aucune tâche déclarée" ""
+for bon in "scheduler worker reverb" "demon:bin/x.php" aucune; do
+  if valider_taches "$bon"; then echo "ok     accepté : $bon"; else echo "ÉCHEC  $bon"; echecs=1; fi
+done
+for mauvais in "schedulr" "demon:" "demon:/etc/x.php" "demon:../x.php" "demon:a.php demon:b.php" "worker;reboot"; do
+  if valider_taches "$mauvais"; then echo "ÉCHEC  accepté à tort : $mauvais"; echecs=1; else echo "ok     refusé : $mauvais"; fi
+done
 exit "$echecs"

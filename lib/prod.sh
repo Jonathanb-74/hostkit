@@ -134,6 +134,8 @@ cloner_site() {
   fi
   info "Clone de $url"
   en_compte "$nom" . git clone -q "$url" site || die "clone impossible"
+  # Les commandes PREMIERE_FOIS du projet ne concernent que cette installation
+  conf_set "$nom" PREMIERE_FOIS attente
 }
 
 # ------------------------------------------------------------ base et .env --
@@ -185,15 +187,32 @@ creer_env() {
 #   APRES=<commande>    après les migrations (répétable), exécutée sous le compte du site
 #   FRONT=non           ne pas compiler le front (npm)
 #   VERIFIER=/chemin    page à tester à la fin (défaut : /)
+# TACHES= : 'aucune', ou scheduler, worker, reverb et au plus un demon:<script.php>
+valider_taches() {
+  local t demons=0
+  [[ "$1" != "aucune" ]] || return 0
+  for t in $1; do
+    case "$t" in
+      scheduler|worker|reverb) ;;
+      demon:?*) [[ "$t" =~ ^demon:[A-Za-z0-9._/-]+$ && "$t" != demon:/* && "$t" != *..* ]] || return 1
+                demons=$((demons + 1)) ;;
+      *) return 1 ;;
+    esac
+  done
+  (( demons <= 1 ))
+}
+
 lire_recette() {
   local nom="$1" version="$2" ligne
-  R_APRES=(); R_FRONT="oui"; R_VERIFIER="/"
+  R_APRES=(); R_PREMIERE=(); R_FRONT="oui"; R_VERIFIER="/"
   en_site "$nom" git cat-file -e "$version:.hostkit" 2>/dev/null || return 0
   while IFS= read -r ligne || [[ -n "$ligne" ]]; do
     ligne="${ligne%$'\r'}"
     case "$ligne" in
       ""|"#"*)     ;;
       APRES=?*)    R_APRES+=("${ligne#*=}") ;;
+      PREMIERE_FOIS=?*) R_PREMIERE+=("${ligne#*=}") ;;
+      TACHES=?*)   valider_taches "${ligne#*=}" || die "TACHES invalide dans .hostkit : ${ligne#*=}" ;;
       FRONT=oui|FRONT=non) R_FRONT="${ligne#*=}" ;;
       VERIFIER=/*) R_VERIFIER="${ligne#*=}" ;;
       *)           die "ligne non reconnue dans .hostkit : $ligne" ;;
@@ -316,6 +335,10 @@ deployer() {
     fi
     etape "Migrations de la base" en_site "$nom" php artisan migrate --force
   fi
+  if [[ "$(conf_get "$nom" PREMIERE_FOIS)" == "attente" ]]; then
+    for cmd in "${R_PREMIERE[@]}"; do etape "Première installation : $cmd" en_site "$nom" bash -c "$cmd"; done
+    conf_set "$nom" PREMIERE_FOIS faite
+  fi
   for cmd in "${R_APRES[@]}"; do etape "Particularité : $cmd" en_site "$nom" bash -c "$cmd"; done
   if (( laravel )); then
     en_site "$nom" test -e public/storage || etape "Lien public/storage" en_site "$nom" php artisan storage:link
@@ -372,9 +395,21 @@ taches_installees() {
   sed -nE "/^\[program:$nom\]\$/,/^command=/s#^command=[^ ]+ $(dossier_projet "$nom")/(.+)\$#demon:\1#p" "$f"
 }
 
-# Tâches dont un site Laravel semble avoir besoin (une par ligne)
+# Ligne TACHES= du .hostkit en service ; vide si le projet ne déclare rien
+taches_declarees() {
+  en_site "$1" git show HEAD:.hostkit 2>/dev/null | tr -d '\r' | sed -n 's/^TACHES=//p' | tail -n 1
+}
+
+# Tâches dont un site a besoin (une par ligne) : celles qu'il déclare, sinon celles qu'on devine
 taches_utiles() {
   local nom="$1" sortie dossier; dossier=$(dossier_projet "$nom")
+  if tester "$nom" -d "$dossier/.git"; then
+    sortie=$(taches_declarees "$nom") || sortie=""
+    if [[ -n "$sortie" ]]; then
+      if [[ "$sortie" != "aucune" ]] && valider_taches "$sortie"; then tr -s ' ' '\n' <<< "$sortie"; fi
+      return 0
+    fi
+  fi
   tester "$nom" -f "$dossier/vendor/autoload.php" || return 0
   tester "$nom" -f "$dossier/artisan" || return 0
   # Planificateur : Laravel liste lui-même ses tâches planifiées
@@ -397,7 +432,7 @@ signaler_taches() {
   local nom="$1" installees manquantes
   installees=$(taches_installees "$nom")
   manquantes=$(taches_utiles "$nom" | grep -vxF -e "${installees:--}") || return 0
-  rouge "Tâches de fond à lancer, le site semble en avoir besoin : $(paste -sd' ' <<< "$manquantes")"
+  rouge "Tâches de fond à lancer, le site en a besoin : $(paste -sd' ' <<< "$manquantes")"
   if grep -qx reverb <<< "$manquantes" && [[ -z "$(conf_get "$nom" WEB_WS_PROXY)" ]]; then
     echo "  hostkit web $nom --ws-proxy <port libre>"
   fi

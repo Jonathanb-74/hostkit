@@ -74,7 +74,7 @@ etat_projet() {
       | awk '{sub(/:.*/, "", $1); print $1 "\t" $2}' \
       | jq -Rnc --arg n "$nom" '[inputs | split("\t") | {nom:(.[0] | ltrimstr($n) | ltrimstr("-") | if . == "" then "demon" else . end), etat:.[1]}]')
     # Refait à chaque nouvelle version, sinon une fois par heure
-    utiles=$(en_cache "taches-$nom-${commit:-aucun}" 3600 taches_utiles "$nom")
+    utiles=$(en_cache "taches-$nom-${commit:-aucun}" 3600 taches_utiles "$nom" | sed 's/^demon:.*/demon/')
     manquantes=$(jq -r '.[].nom' <<< "$taches" | { grep -vxF -f - <(printf '%s\n' "$utiles") || true; } | sed '/^$/d')
   fi
 

@@ -78,17 +78,9 @@ Cette commande ne restaure pas la base.
 
 ## Adapter la mise à jour à un projet
 
-La plupart des projets n'ont besoin de rien. Pour une étape particulière, ajoute un fichier
-`.hostkit` à la racine du dépôt :
-
-```
-# Commande à lancer après la mise à jour de la base (une ligne par commande)
-APRES=php artisan db:seed --class=ProviderSeeder --force
-# Page à vérifier à la fin
-VERIFIER=/up
-# Ne pas compiler le front sur le serveur
-FRONT=non
-```
+Un petit fichier `.hostkit`, dans le dépôt du projet, indique ses tâches de fond et ses étapes
+particulières. [Préparer un projet pour hostkit](projet.md) explique comment l'écrire, avec un prompt
+pour que Claude le fasse.
 
 ## Sauvegardes
 
