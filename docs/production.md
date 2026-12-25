@@ -29,7 +29,9 @@ hostkit new blog --git https://github.com/moi/blog --web --db
   ```
 - **Première installation** : certains projets ont une commande à lancer une fois, par exemple
   `hostkit artisan blog db:seed --force`. Regarde leur README.
-- **Tâches de fond Laravel** : `hostkit workers blog scheduler worker`
+- **Tâches de fond Laravel** : si le site semble en avoir besoin, hostkit le signale après chaque mise à
+  jour et donne la commande, par exemple `hostkit workers blog scheduler worker`. Il ne les lance pas
+  seul : si tu déplaces un site, arrête d'abord celles de l'ancien serveur.
 
 ## Publier un site
 

@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Vérifie la détection des tâches de fond, avec un faux site et un faux artisan.
+set -euo pipefail
+
+HOSTKIT_DIR="$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")"
+# shellcheck source=../lib/commun.sh
+source "$HOSTKIT_DIR/lib/commun.sh"
+# shellcheck source=../lib/prod.sh
+source "$HOSTKIT_DIR/lib/prod.sh"
+
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/site/vendor" "$t/site/app" "$t/site/routes"
+touch "$t/site/vendor/autoload.php" "$t/site/artisan"
+
+# Remplace les accès au serveur
+PLANIFIE=""; FILE=database; DIFFUSION=log; WS=""
+en_site() {
+  shift
+  case "$*" in
+    "php artisan schedule:list") echo "${PLANIFIE:-INFO  No scheduled tasks have been defined.}" ;;
+    "php artisan config:show queue.default") echo "  queue.default .. $FILE" ;;
+    "php artisan config:show broadcasting.default") echo "  broadcasting.default .. $DIFFUSION" ;;
+    *) ( cd "$t/site" && "$@" ) ;;
+  esac
+}
+en_compte() { shift 2; ( cd "$t" && "$@" ); }
+fichier_programmes() { echo "$t/programmes.conf"; }
+dossier_projet() { echo "$t/site"; }
+conf_get() { echo "$WS"; }
+
+echecs=0
+essai() {
+  local titre="$1" attendu="$2" obtenu
+  obtenu=$(signaler_taches blog | grep -o 'hostkit w.*' | paste -sd'|') || true
+  if [[ "$obtenu" == "$attendu" ]]; then echo "ok     $titre"
+  else echo "ÉCHEC  $titre : attendu '$attendu', obtenu '$obtenu'"; echecs=1; fi
+}
+
+essai "aucun besoin" ""
+PLANIFIE='0 * * * * php artisan x .. Next Due: dans 40 minutes'
+essai "planificateur" "hostkit workers blog scheduler"
+echo '<?php use Illuminate\Contracts\Queue\ShouldQueue;' > "$t/site/app/Import.php"
+essai "import seul, sans file d'attente" "hostkit workers blog scheduler"
+echo '<?php class Envoi extends Base implements A, ShouldQueue {}' > "$t/site/app/Envoi.php"
+essai "planificateur et worker" "hostkit workers blog scheduler worker"
+FILE=sync
+essai "file immédiate : pas de worker" "hostkit workers blog scheduler"
+FILE=database; DIFFUSION=reverb
+essai "reverb sans port" "hostkit web blog --ws-proxy <port libre>|hostkit workers blog scheduler worker reverb"
+WS=8080
+printf '[program:blog-scheduler]\ncommand=x\n[program:blog]\ncommand=/usr/bin/php8.5 %s/bin/demon.php\n' "$t/site" > "$t/programmes.conf"
+essai "conserve les tâches installées" "hostkit workers blog scheduler demon:bin/demon.php worker reverb"
+printf '[program:blog-%s]\ncommand=x\n' scheduler worker reverb > "$t/programmes.conf"
+essai "tout est déjà lancé" ""
+exit "$echecs"

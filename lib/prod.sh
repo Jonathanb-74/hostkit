@@ -330,6 +330,7 @@ deployer() {
     etape "Contrôle de la page $R_VERIFIER" verifier_reponse "$nom" "$R_VERIFIER"
   fi
   vert "'$nom' est à jour (${cible:0:10})"
+  signaler_taches "$nom"
 }
 
 cmd_deploy() {
@@ -358,6 +359,46 @@ cmd_artisan() {
 
 # ------------------------------------------------------- tâches de fond --
 fichier_programmes() { printf '/etc/supervisor/conf.d/hostkit-%s.conf' "$1"; }
+
+# Tâches installées, telles que 'hostkit workers' les attend (une par ligne)
+taches_installees() {
+  local nom="$1" f; f=$(fichier_programmes "$nom")
+  [[ -f "$f" ]] || return 0
+  sed -nE "s/^\[program:$nom-(scheduler|worker|reverb)\]\$/\1/p" "$f"
+  sed -nE "/^\[program:$nom\]\$/,/^command=/s#^command=[^ ]+ $(dossier_projet "$nom")/(.+)\$#demon:\1#p" "$f"
+}
+
+# Tâches dont un site Laravel semble avoir besoin (une par ligne)
+taches_utiles() {
+  local nom="$1" sortie
+  en_compte "$nom" . test -f site/vendor/autoload.php || return 0
+  en_compte "$nom" . test -f site/artisan || return 0
+  # Planificateur : Laravel liste lui-même ses tâches planifiées
+  sortie=$(en_site "$nom" php artisan schedule:list 2>/dev/null) || sortie=""
+  if grep -q 'Next Due' <<< "$sortie"; then echo scheduler; fi
+  # Worker : le code met du travail en file d'attente, et la file n'est pas traitée sur-le-champ
+  if en_site "$nom" grep -rqE --include='*.php' \
+      '(implements|,)[^{;]*\bShouldQueue\b|Mail::.*->(queue|later)\(|dispatch\((static )?(function|fn)\b' app routes 2>/dev/null; then
+    sortie=$(en_site "$nom" php artisan config:show queue.default 2>/dev/null) || sortie=""
+    if ! grep -qE 'queue\.default.*\b(sync|null)\b' <<< "$sortie"; then echo worker; fi
+  fi
+  # Reverb : temps réel servi par le site lui-même
+  sortie=$(en_site "$nom" php artisan config:show broadcasting.default 2>/dev/null) || sortie=""
+  if grep -qE 'broadcasting\.default.*\breverb\b' <<< "$sortie"; then echo reverb; fi
+}
+
+# Signale les tâches de fond manquantes. Ne les lance jamais : pendant une migration, elles
+# tourneraient en double avec celles de l'ancien serveur.
+signaler_taches() {
+  local nom="$1" installees manquantes
+  installees=$(taches_installees "$nom")
+  manquantes=$(taches_utiles "$nom" | grep -vxF -e "${installees:--}") || return 0
+  rouge "Tâches de fond à lancer, le site semble en avoir besoin : $(paste -sd' ' <<< "$manquantes")"
+  if grep -qx reverb <<< "$manquantes" && [[ -z "$(conf_get "$nom" WEB_WS_PROXY)" ]]; then
+    echo "  hostkit web $nom --ws-proxy <port libre>"
+  fi
+  echo "  hostkit workers $nom $(printf '%s\n%s\n' "$installees" "$manquantes" | sed '/^$/d' | paste -sd' ')"
+}
 
 # Reverb et démons gardent l'ancien code en mémoire. Les workers sont gérés par queue:restart,
 # et le planificateur lance un nouveau processus chaque minute.
@@ -473,6 +514,7 @@ status_site() {
   if site_actif "$nom"; then echo "Réponse : $(verifier_reponse "$nom" / || true)"; else echo "Réponse : site Apache désactivé"; fi
   f=$(fichier_programmes "$nom")
   if [[ -f "$f" ]]; then sudo supervisorctl status | grep -E "^$nom(-(scheduler|worker|reverb))?[: ]" || true; fi
+  signaler_taches "$nom"
 }
 
 logs_site() {

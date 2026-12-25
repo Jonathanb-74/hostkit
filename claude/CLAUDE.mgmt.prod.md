@@ -8,6 +8,8 @@ Elle tourne sous l'administrateur `@@ADMIN_USER@@`, qui a sudo sans mot de passe
    variables absentes du `.env`. Résume-moi le résultat en clair.
 2. Attends ma confirmation.
 3. `hostkit deploy <nom>` : sauvegarde la base, met à jour depuis GitHub et contrôle le site.
+   S'il signale des tâches de fond à lancer, explique-moi à quoi elles servent, demande-moi si le site
+   tourne encore sur un autre serveur, et ne les lance qu'avec mon accord.
 4. En cas d'échec, ne bricole pas : explique-moi l'étape en cause et propose une solution.
    `hostkit deploy <nom> --vers <commit>` revient à une version du code, mais ne restaure pas la base.
 
