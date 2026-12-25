@@ -64,13 +64,15 @@ if [[ "${1:-}" == "--existant" ]]; then
       "$(rendre_vhost "$nom" "$docroot" "$(lire "$nom" WEB_ALIASES)" "$(lire "$nom" WEB_WS_PROXY)" | sans_commentaire)"
   done
 
-  # Workers Laravel : blocs [program:...] du projet iris
-  if [[ -f /etc/supervisor/conf.d/iris.conf ]]; then
-    p=(NOM=iris DOSSIER="$PROJETS_DIR/iris" UTILISATEUR="$ADMIN_USER" PHP_VERSION="$PHP_VERSION" PORT=8080)
+  # Workers Laravel : projets qui ont planificateur, file d'attente et Reverb
+  for f in /etc/supervisor/conf.d/*.conf; do
+    grep -q -- '-reverb\]' "$f" 2>/dev/null || continue
+    nom=$(basename "$f" .conf)
+    p=(NOM="$nom" DOSSIER="$PROJETS_DIR/$nom" UTILISATEUR="$ADMIN_USER" PHP_VERSION="$PHP_VERSION"
+       PORT="$(lire "$nom" WEB_WS_PROXY)")
     rendu=$(for m in scheduler worker reverb; do rendre "supervisor/laravel-$m.conf" "${p[@]}"; done)
-    comparer "workers supervisor (iris)" "$(grep -v -e '^;' -e '^$' /etc/supervisor/conf.d/iris.conf)" \
-      "$(grep -v -e '^;' -e '^$' <<<"$rendu")"
-  fi
+    comparer "workers supervisor $nom" "$(grep -v -e '^;' -e '^$' "$f")" "$(grep -v -e '^;' -e '^$' <<<"$rendu")"
+  done
 fi
 
 echo

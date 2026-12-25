@@ -309,7 +309,7 @@ prerequis_web() {
 prerequis_db() {
   exiger_installation
   command -v mariadb >/dev/null || die "client MariaDB introuvable"
-  [[ -f "$HOME/.my.cnf" ]] || die "fichier ~/.my.cnf manquant (identifiants MariaDB, voir le README)"
+  [[ -f "$HOME/.my.cnf" ]] || die "fichier ~/.my.cnf manquant (identifiants MariaDB, voir docs/reglages.md)"
   mariadb -e 'SELECT 1' >/dev/null 2>&1 || die "connexion MariaDB impossible avec ~/.my.cnf"
 }
 

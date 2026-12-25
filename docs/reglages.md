@@ -1,0 +1,70 @@
+# Réglages, fichiers et dépannage
+
+## Réglages
+
+Ils sont dans `/etc/hostkit/hostkit.conf`. Chaque ligne est expliquée dans le fichier
+(modèle : [config.example](../config.example)).
+
+Après un changement, relance `sudo ./install.sh`, puis `hostkit web <projet>` pour chaque site concerné.
+
+## Mots de passe et jetons
+
+L'installation crée ces fichiers. Ne les partage pas et ne les ajoute jamais à un dépôt git.
+
+| Fichier | Contenu |
+|---|---|
+| `~/.my.cnf` | accès à la base de données |
+| `~/.config/cloudflare/env` | jeton Cloudflare |
+| `/etc/cloudflared/token` | jeton du tunnel, créé par `hostkit tunnel` |
+
+Pour les créer à la main, avec les droits `600` :
+
+```ini
+# ~/.my.cnf
+[client]
+user=dev
+password="ton-mot-de-passe"
+```
+
+```bash
+# ~/.config/cloudflare/env
+CF_API_TOKEN=ton-jeton
+```
+
+## Où sont les fichiers
+
+| Emplacement | Contenu |
+|---|---|
+| `~/projets/<projet>` | fichiers du projet |
+| `/var/log/apache2/<projet>-error.log` | erreurs du site |
+| `/var/backups/hostkit` | fichiers système remplacés par l'installation |
+| `/opt/hostkit` | hostkit lui-même |
+
+## Dépannage
+
+- **La commande `claude` est introuvable** : déconnecte-toi du serveur, puis reconnecte-toi.
+- **La session n'apparaît pas dans Claude** : `hostkit status <projet>` affiche la cause. Si Claude
+  n'est pas connecté : `claude auth login`, puis `hostkit restart <projet>`.
+- **Le site affiche une erreur** : `tail -n 50 /var/log/apache2/<projet>-error.log`
+- **Le site ne s'ouvre pas depuis ton ordinateur** : vérifie la ligne ajoutée dans ton fichier
+  `hosts` et l'adresse IP du serveur.
+- **L'adresse publiée ne répond pas** : attends deux minutes, puis vérifie le tunnel avec
+  `systemctl status cloudflared`.
+
+## Tâches de fond Laravel
+
+Le dossier [templates/supervisor](../templates/supervisor) contient des modèles pour le
+planificateur, les files d'attente et Reverb. Le plus simple est de demander à la session `mgmt` de
+les mettre en place pour ton projet.
+
+## Remplacer l'ancienne commande `projet`
+
+Sur un serveur qui utilise déjà `projet`, lance `sudo ./install.sh --bascule`. Les projets sont
+conservés, et `projet` continue de fonctionner comme alias de `hostkit`.
+
+## Tester une modification de hostkit
+
+```bash
+tests/rendu.sh
+tests/confiance.sh
+```

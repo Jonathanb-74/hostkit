@@ -1,115 +1,115 @@
 # hostkit
 
-Kit pour installer et gérer un serveur web Ubuntu piloté par Claude Code : une session Claude
-(Remote Control) par projet, plus une session de management qui administre le serveur.
+Transforme un serveur Ubuntu en plateforme de développement web pilotée par
+[Claude Code](https://code.claude.com), depuis ton navigateur ou ton téléphone.
 
-Il installe et configure Apache, PHP-FPM, MariaDB, Supervisor et, si besoin, la publication par
-Cloudflare Tunnel protégée par Cloudflare Access.
+- **Un projet = une session Claude**, toujours disponible, même après un redémarrage du serveur.
+- **Un site web et une base de données** par projet, créés en une commande.
+- **Une session de management** pour gérer les projets et le serveur en langage courant.
+- **Une publication en ligne protégée** par une page de connexion, si tu as un domaine chez Cloudflare.
 
-## État
+> **Projet en cours de développement.** Seul l'usage en serveur de développement est disponible.
+> N'héberge pas de site ouvert au public avec hostkit pour l'instant : les sites ne sont pas
+> encore isolés les uns des autres.
 
-| Étape | Contenu | État |
-|---|---|---|
-| 1 | Commande `hostkit`, modèles, configuration, installation (profil dev) | fait, à essayer sur une Ubuntu neuve |
-| 2 | Un utilisateur, un pool PHP et un utilisateur MariaDB par projet (profil prod) | à faire |
-| 3 | Interface web d'administration | plan à écrire |
+## Ce qu'il te faut
 
-`install.sh` refuse le profil `prod` tant que l'étape 2 n'est pas faite.
+- un serveur ou une machine virtuelle **Ubuntu 26.04** neuve, avec un accès `sudo` ;
+- un **abonnement Claude** qui donne accès à Claude Code ;
+- facultatif : un **domaine géré par Cloudflare**, pour publier tes projets.
 
 ## Installation
 
-Prévu pour Ubuntu 26.04, dont les dépôts fournissent PHP 8.5.
+**1. Télécharge hostkit et lance l'installation**
 
 ```bash
+sudo apt install -y git
 git clone https://github.com/Jonathanb-74/hostkit
 cd hostkit
-./install.sh --dry-run                      # simulation, ne modifie rien
-sudo ./install.sh --profil dev --user dev
+sudo ./install.sh
 ```
 
-Le script pose ses questions, puis affiche ce qui reste à faire à la main. Ensuite, avec
-l'utilisateur administrateur :
+Réponds aux questions. En cas de doute, garde la valeur proposée.
+Pour voir ce qui sera fait sans rien modifier : `./install.sh --dry-run`.
+
+**2. Reconnecte-toi au serveur** avec l'utilisateur choisi pendant l'installation, puis connecte ton
+compte Claude
 
 ```bash
 claude auth login
+```
+
+**3. Démarre la session de management**
+
+```bash
 hostkit new mgmt
 ```
 
-Le script se relance sans risque. Il conserve `/etc/hostkit/hostkit.conf`, les secrets et les
-fichiers Claude existants, et sauvegarde les fichiers système qu'il remplace dans
-`/var/backups/hostkit`.
+Ouvre [claude.ai/code](https://claude.ai/code) ou l'application Claude : la session `mgmt` t'attend.
 
-**Mise à jour de hostkit** : `git pull` dans le clone, puis `sudo ./install.sh`.
+## Utilisation
 
-**Serveur qui utilise déjà `projet`** : l'installation s'arrête, sauf avec `--bascule`. L'état des
-projets et les noms des sites et des services sont les mêmes, il n'y a rien à migrer.
+Le plus simple est de demander à la session `mgmt` :
 
-## Fichiers installés
+> Crée un projet « blog » avec un site web et une base de données.
 
-| Emplacement | Contenu |
+> Quels projets tournent en ce moment ?
+
+> Y a-t-il des mises à jour à faire sur le serveur ?
+
+Tu peux aussi utiliser les commandes :
+
+| Pour | Commande |
 |---|---|
-| `/opt/hostkit` | code, propriété de root |
-| `/usr/local/bin/hostkit`, `projet` | commande et alias de compatibilité |
-| `/etc/hostkit/hostkit.conf` | configuration, sans secret (modèle : `config.example`) |
-| `/etc/systemd/system/claude-rc@.service` | service d'une session Claude |
-| `/etc/php/<version>/fpm/pool.d/<admin>.conf` | pool PHP-FPM |
-| `/etc/apache2/sites-available/projet-<nom>.conf` | site d'un projet |
-| `~/.config/claude-rc/<nom>.env` | état d'un projet |
+| Créer un projet avec site et base | `hostkit new blog --web --db` |
+| Partir d'un dépôt GitHub | `hostkit new blog --git https://github.com/moi/blog` |
+| Voir tous les projets | `hostkit list` |
+| Comprendre un problème | `hostkit status blog` |
+| Redémarrer une session | `hostkit restart blog` |
+| Publier en ligne | `hostkit tunnel blog` |
+| Retirer de la publication | `hostkit tunnel-off blog` |
+| Retirer un projet | `hostkit remove blog` |
 
-## Commandes
+`hostkit remove` garde toujours les fichiers et la base de données. `hostkit help` affiche toutes
+les options.
 
-| Commande | Effet |
-|---|---|
-| `hostkit new <nom> [--git <url>] [--web] [--db]` | crée un projet et sa session Claude |
-| `hostkit list` / `status <nom>` / `logs <nom>` | état des projets |
-| `hostkit attach <nom>` | ouvre la fenêtre de la session (Ctrl+B puis D pour sortir) |
-| `hostkit restart <nom>` / `stop <nom>` | redémarre / arrête une session |
-| `hostkit remove <nom>` | désactive session, site et publication ; garde le dossier et la base |
-| `hostkit web <nom> [--root <dossier>] [--alias <domaine>] [--ws-proxy <port>]` | crée ou met à jour le site Apache |
-| `hostkit web-off <nom>` | désactive le site |
-| `hostkit db <nom>` | crée la base MariaDB |
-| `hostkit tunnel <nom>` / `tunnel-off <nom>` | publie / retire de Cloudflare |
-| `hostkit info [<nom>]` | résumé affiché au démarrage des sessions Claude |
-| `hostkit setup` | met à jour le modèle de service |
+**Voir un site depuis ton ordinateur** : un projet `blog` répond à l'adresse `http://blog.dev.local`.
+Ajoute cette ligne au fichier `hosts` de ton ordinateur, avec l'adresse IP du serveur :
 
-Les modèles de `templates/supervisor/` (scheduler, worker, Reverb, démon PHP) ne sont pas encore
-installés par une commande : ils servent de base à copier dans `/etc/supervisor/conf.d/`.
+```
+192.0.2.10   blog.dev.local
+```
 
-## Secrets
+## Publier un projet
 
-Aucun secret n'est versionné. `install.sh` les demande en saisie masquée et crée les fichiers en 600.
-
-| Fichier | Propriétaire | Format |
-|---|---|---|
-| `~/.config/cloudflare/env` | administrateur | `CF_API_TOKEN=<jeton>` |
-| `~/.my.cnf` | administrateur | section `[client]`, lignes `user=<nom>` et `password="<mot de passe>"` |
-| `/etc/cloudflared/token` | root | jeton du tunnel, écrit par `hostkit tunnel` |
-
-Droits du jeton API Cloudflare, limités au compte et à la zone utilisés :
-
-- Compte : Cloudflare Tunnel (modification), Access : Apps and Policies (modification)
-- Zone : Zone (lecture), DNS (modification)
-
-La règle Access nommée dans `CF_POLICY` doit exister avant la première publication.
+Suis d'abord le guide [Configurer Cloudflare](docs/cloudflare.md), une seule fois.
+Ensuite, `hostkit tunnel blog` met le projet en ligne. Seules les personnes que tu as autorisées
+peuvent l'ouvrir.
 
 ## Sécurité
 
-- **L'administrateur a sudo sans mot de passe.** La session de management en a besoin pour les mises
-  à jour et les redémarrages.
-- **En profil dev, les sites tournent sous ce même administrateur.** Une faille dans un site donne
-  donc accès à tout le serveur. N'y mets pas de site public : garde Cloudflare Access devant chaque
-  publication. L'étape 2 séparera les sites de l'administrateur.
-- Une publication est protégée par Access avant que son nom DNS soit créé.
-- Le code installé appartient à root, et les jetons ne passent jamais en argument de commande.
-- `claude/settings.json` refuse la lecture directe des fichiers de secrets et demande confirmation
-  pour redémarrer, supprimer ou pousser du code. Cela évite les accidents, sans être une isolation :
-  un administrateur peut toujours lire ces fichiers autrement.
-- Le pare-feu n'est pas configuré par `install.sh`.
+- La session de management peut administrer tout le serveur : installer, mettre à jour, redémarrer.
+  Elle te demande confirmation avant les actions importantes.
+- Réserve ce serveur à hostkit, et protège bien ton compte Claude : il donne accès au serveur.
+- Tes mots de passe et jetons restent sur le serveur, jamais dans ce dépôt.
 
-## Tests
+## Mettre à jour hostkit
+
+Dans le dossier téléchargé à l'installation :
 
 ```bash
-tests/rendu.sh              # syntaxe et modèles
-tests/rendu.sh --existant   # compare aussi avec la configuration du serveur
-tests/confiance.sh          # réponse au menu de confiance de Claude Code
+git pull
+sudo ./install.sh
 ```
+
+Tes réglages, tes projets et tes mots de passe sont conservés.
+
+## En savoir plus
+
+- [Configurer Cloudflare](docs/cloudflare.md)
+- [Réglages, fichiers et dépannage](docs/reglages.md)
+
+## À venir
+
+- Isolation de chaque site, pour héberger des sites publics en production.
+- Interface web d'administration.
