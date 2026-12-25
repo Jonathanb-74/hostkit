@@ -1,0 +1,84 @@
+{
+  "permissions": {
+    "defaultMode": "auto",
+    "allow": [
+      "Read(//var/log/apache2/**)",
+      "Read(//etc/apache2/sites-available/**)",
+
+      "Bash(ls:*)",
+      "Bash(cat:*)",
+      "Bash(head:*)",
+      "Bash(tail:*)",
+      "Bash(grep:*)",
+      "Bash(rg:*)",
+      "Bash(find:*)",
+      "Bash(tree:*)",
+      "Bash(wc:*)",
+      "Bash(diff:*)",
+      "Bash(which:*)",
+      "Bash(pwd)",
+      "Bash(echo:*)",
+      "Bash(mkdir:*)",
+      "Bash(touch:*)",
+      "Bash(cp:*)",
+      "Bash(mv:*)",
+      "Bash(chmod:*)",
+      "Bash(curl:*)",
+      "Bash(jq:*)",
+
+      "Bash(tmux:*)",
+      "Bash(systemctl status:*)",
+      "Bash(journalctl:*)",
+
+      "Bash(git:*)",
+
+      "Bash(php:*)",
+      "Bash(composer:*)",
+      "Bash(npm:*)",
+      "Bash(npx:*)",
+      "Bash(node:*)",
+
+      "Bash(sudo apt update)",
+      "Bash(sudo apt install:*)",
+      "Bash(sudo apt upgrade:*)",
+      "Bash(sudo systemctl restart:*)",
+      "Bash(sudo systemctl reload:*)",
+      "Bash(sudo systemctl enable:*)",
+      "Bash(sudo systemctl start:*)",
+      "Bash(sudo systemctl status:*)",
+      "Bash(sudo supervisorctl status:*)",
+      "Bash(sudo journalctl:*)",
+
+      "Bash(hostkit:*)",
+      "Bash(projet:*)"
+    ],
+    "ask": [
+      "Bash(sudo reboot:*)",
+      "Bash(sudo apt full-upgrade:*)",
+      "Bash(sudo do-release-upgrade:*)",
+      "Bash(git push:*)",
+      "Bash(rm:*)",
+      "Bash(sudo rm:*)",
+      "Bash(sudo apt remove:*)",
+      "Bash(sudo apt purge:*)",
+      "Bash(cloudflared:*)"
+    ],
+    "deny": [
+      "Read(~/.config/cloudflare/**)",
+      "Read(~/.my.cnf)",
+      "Read(//etc/cloudflared/**)",
+      "Bash(git push --force:*)",
+      "Bash(git push -f:*)",
+      "Bash(sudo shutdown:*)",
+      "Bash(sudo poweroff:*)",
+      "Bash(sudo systemctl stop claude-rc:*)",
+      "Bash(sudo systemctl restart claude-rc:*)",
+      "Bash(sudo systemctl disable claude-rc:*)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "/usr/local/bin/hostkit info" } ] }
+    ]
+  }
+}
