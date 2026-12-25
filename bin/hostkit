@@ -64,6 +64,8 @@ Profil prod :
   hostkit deploy <nom> [--force]  (sauvegarde, met à jour depuis GitHub et contrôle le site)
   hostkit deploy <nom> --vers <commit>
                                   (revient à une version du code ; la base n'est pas restaurée)
+  hostkit tunnel <nom> [--public] [--domaine <nom complet>]
+                                  (--public : sans page de connexion, ouvert à tous)
   hostkit artisan <nom> <commande>
                                   (lance une commande Laravel sous le compte du site)
 
@@ -488,6 +490,24 @@ cf_init() {
   CF_TUNNEL_ID=""
 }
 
+# Choisit la zone Cloudflare d'un nom public (ex. www.exemple.fr -> exemple.fr)
+cf_zone_pour() {
+  local host="$1" zone="$1" rep id compte
+  [[ "$host" != "$CF_ZONE" && "$host" != *".$CF_ZONE" ]] || return 0
+  while [[ "$zone" == *.* ]]; do
+    rep=$(cf_api GET "/zones?name=$zone") || die "lecture de la zone $zone impossible"
+    id=$(jq -r '.result[0].id // empty' <<<"$rep")
+    if [[ -n "$id" ]]; then
+      compte=$(jq -r '.result[0].account.id // empty' <<<"$rep")
+      [[ "$compte" == "$CF_ACCOUNT_ID" ]] || die "$zone est dans un autre compte Cloudflare que $CF_ZONE"
+      CF_ZONE_ID="$id"
+      return 0
+    fi
+    zone="${zone#*.}"
+  done
+  die "le jeton Cloudflare n'a accès à aucun domaine correspondant à $host"
+}
+
 cf_hostname() { printf '%s%s.%s' "$1" "$CF_SUFFIX" "$CF_ZONE"; }
 
 # Retrouve le tunnel (sans le créer)
@@ -570,8 +590,9 @@ cf_dns_check() {
   rep=$(cf_api GET "/zones/$CF_ZONE_ID/dns_records?name=$host") || die "lecture DNS impossible"
   (( $(jq '.result | length' <<<"$rep") > 0 )) || return 0
   type=$(jq -r '.result[0].type' <<<"$rep"); content=$(jq -r '.result[0].content' <<<"$rep")
-  [[ "$type" == "CNAME" && "$content" == *.cfargotunnel.com ]] \
-    || die "un enregistrement $type existe déjà pour $host ($content) : rien n'a été modifié"
+  # Un autre tunnel = un autre serveur : on n'y touche pas
+  [[ "$type" == "CNAME" && -n "$CF_TUNNEL_ID" && "$content" == "$CF_TUNNEL_ID.cfargotunnel.com" ]] \
+    || die "$host est déjà utilisé ailleurs ($type $content) : rien n'a été modifié"
 }
 
 cf_dns_del() {
@@ -580,8 +601,8 @@ cf_dns_del() {
   (( $(jq '.result | length' <<<"$rep") > 0 )) || { info "Pas d'enregistrement DNS pour $host"; return 0; }
   id=$(jq -r '.result[0].id' <<<"$rep"); type=$(jq -r '.result[0].type' <<<"$rep")
   content=$(jq -r '.result[0].content' <<<"$rep")
-  if [[ "$type" != "CNAME" || "$content" != *.cfargotunnel.com ]]; then
-    rouge "Enregistrement $type $host -> $content non créé par le tunnel : laissé en place"; return 0
+  if [[ "$type" != "CNAME" || "$content" != "$CF_TUNNEL_ID.cfargotunnel.com" ]]; then
+    die "$host pointe ailleurs que sur ce serveur ($type $content) : rien n'a été modifié"
   fi
   cf_api DELETE "/zones/$CF_ZONE_ID/dns_records/$id" >/dev/null || die "suppression DNS impossible"
   info "DNS supprimé : $host"
@@ -616,21 +637,38 @@ cf_access_del() {
 }
 
 cmd_tunnel() {
-  valider_nom "${1:-}"
-  local nom="$1" host al
+  local nom="" host="" al public=0 actuel
+  while (( $# )); do
+    case "$1" in
+      --public)  public=1; shift ;;
+      --domaine) host="${2:-}"; [[ -n "$host" ]] || die "--domaine attend un nom (ex. www.exemple.fr)"; shift 2 ;;
+      -*)        die "option inconnue : $1" ;;
+      *)         [[ -z "$nom" ]] || die "un seul nom de projet attendu"; nom="$1"; shift ;;
+    esac
+  done
+  valider_nom "$nom"
+  # En dev, les sites ne sont pas isolés : la page de connexion est obligatoire
+  if (( public )) && ! est_site "$nom"; then die "--public est réservé aux sites du profil prod"; fi
   prerequis
   tester "$nom" -d "$(dossier_projet "$nom")" || die "projet '$nom' introuvable"
   prerequis_web "$nom"; cf_init; verrou
-  host=$(cf_hostname "$nom")
+  actuel=$(conf_get "$nom" TUNNEL)
+  host="${host:-${actuel:-$(cf_hostname "$nom")}}"
   valider_domaine "$host"
+  [[ -z "$actuel" || "$actuel" == "$host" ]] \
+    || die "'$nom' est déjà publié sur $actuel : lance d'abord 'hostkit tunnel-off $nom'"
+  cf_zone_pour "$host"
+  cf_tunnel_find
   cf_dns_check "$host"
+  # Noté dès maintenant : tunnel-off pourra nettoyer une publication interrompue
+  conf_set "$nom" TUNNEL "$host"
 
   # 1. Apache répond au nom public
   al=$(conf_get "$nom" WEB_ALIASES)
   [[ ",$al," == *",$host,"* ]] || al="${al:+$al,}$host"
   do_web "$nom" "" "$al"
-  # 2. Protection Access AVANT toute exposition
-  cf_access_add "$nom" "$host"
+  # 2. Protection Access AVANT toute exposition (sauf site public)
+  (( public )) || cf_access_add "$nom" "$host"
   # 3. Tunnel et route
   cf_tunnel_ensure
   cf_ingress add "$host"
@@ -638,14 +676,25 @@ cmd_tunnel() {
   # 4. DNS en dernier : le site devient joignable, déjà protégé
   cf_dns_add "$nom" "$host"
 
-  conf_set "$nom" TUNNEL "$host"
-  vert "Publié : https://$host  (accès limité par la règle '$CF_POLICY', propagation : 1 à 2 min)"
+  if (( public )); then
+    # En dernier, une fois certain que ce nom pointe bien sur ce serveur
+    cf_access_del "$host"
+    vert "Publié : https://$host  (PUBLIC, ouvert à tous ; propagation : 1 à 2 min)"
+  else
+    vert "Publié : https://$host  (accès limité par la règle '$CF_POLICY', propagation : 1 à 2 min)"
+  fi
+  if est_site "$nom" && en_site "$nom" test -f artisan; then
+    info "Site Laravel : mets APP_URL=https://$host dans son .env, puis 'hostkit deploy $nom --force'"
+  fi
 }
 
 # Retire la publication. Ordre inverse : DNS, route, puis protection en dernier.
 do_tunnel_off() {
   local nom="$1" host al
-  host=$(conf_get "$nom" TUNNEL); [[ -n "$host" ]] || host=$(cf_hostname "$nom")
+  host=$(conf_get "$nom" TUNNEL)
+  # Sans publication connue, ne rien deviner : le nom peut appartenir à un autre serveur
+  if [[ -z "$host" ]]; then info "'$nom' n'est pas publié depuis ce serveur"; return 0; fi
+  cf_zone_pour "$host"
   cf_tunnel_find
   if [[ -n "$CF_TUNNEL_ID" ]]; then
     cf_dns_del "$host"

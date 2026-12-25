@@ -68,4 +68,5 @@ conservés, et `projet` continue de fonctionner comme alias de `hostkit`.
 tests/rendu.sh
 tests/confiance.sh
 tests/apache.sh
+tests/cloudflare.sh
 ```

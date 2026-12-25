@@ -116,5 +116,4 @@ Tes réglages, tes projets et tes mots de passe sont conservés.
 
 ## À venir
 
-- Publication de sites publics, sans page de connexion.
 - Interface web d'administration.

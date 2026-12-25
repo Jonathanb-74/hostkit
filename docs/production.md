@@ -31,6 +31,24 @@ hostkit new blog --git https://github.com/moi/blog --web --db
   `hostkit artisan blog db:seed --force`. Regarde leur README.
 - **Tâches de fond Laravel** : `hostkit workers blog scheduler worker`
 
+## Publier un site
+
+Configure d'abord [Cloudflare](cloudflare.md), une seule fois. Ensuite :
+
+```bash
+hostkit tunnel blog                                    # avec page de connexion
+hostkit tunnel blog --public                           # ouvert à tous
+hostkit tunnel blog --public --domaine www.exemple.fr  # avec ton propre nom
+hostkit tunnel-off blog                                # retirer de la publication
+```
+
+Le domaine doit être géré par le même compte Cloudflare, et ton jeton doit y avoir accès.
+
+Pour un site Laravel, indique ensuite l'adresse publique dans son `.env` (`APP_URL=https://...`),
+puis lance `hostkit deploy blog --force`.
+
+Si le nom est déjà utilisé par un autre serveur, hostkit refuse et ne change rien.
+
 ## Mettre à jour un site
 
 Demande à la session `mgmt` :
