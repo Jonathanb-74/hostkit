@@ -150,6 +150,10 @@ configurer() {
     PROFIL="${OPT_PROFIL:-dev}"
     ADMIN_USER="${OPT_USER:-${SUDO_USER:-$(id -un)}}"
     [[ "$ADMIN_USER" != "root" ]] || ADMIN_USER="dev"
+    CF_SUFFIX="-dev"
+    # Un tunnel par serveur : deux serveurs sur le même tunnel se partageraient les visites.
+    # Avec --bascule, le serveur garde le tunnel de l'ancienne installation.
+    (( BASCULE )) || CF_TUNNEL_NAME="hostkit-$(hostname -s)"
     demander PROFIL "Profil (dev ou prod)" '^(dev|prod)$'
   fi
   case "$PROFIL" in
@@ -165,7 +169,7 @@ configurer() {
     if [[ -n "$CF_ZONE" ]]; then
       demander CF_SUFFIX      "Suffixe des noms publics (ex. -dev)"      '^[a-z0-9-]*$'
       demander CF_POLICY      "Règle Access réutilisable"                '^[A-Za-z0-9 ._-]+$'
-      demander CF_TUNNEL_NAME "Nom du tunnel"                            '^[A-Za-z0-9._-]+$'
+      demander CF_TUNNEL_NAME "Nom du tunnel (un par serveur)"           '^[A-Za-z0-9._-]+$'
     fi
     PROJETS_DIR=""; PHP_SOCK=""
     deduire_config
@@ -267,7 +271,7 @@ installer_hostkit() {
     local f
     rm -rf "$DEST.nouveau"
     mkdir "$DEST.nouveau"
-    for f in bin lib templates claude config.example install.sh README.md; do
+    for f in bin lib templates claude docs config.example install.sh README.md; do
       cp -r "$HOSTKIT_DIR/$f" "$DEST.nouveau/"
     done
     chown -R root:root "$DEST.nouveau"
@@ -299,7 +303,7 @@ configurer_mariadb() {
   if (( existe )); then
     demander_secret mdp "Mot de passe actuel de l'utilisateur MariaDB $ADMIN_USER (vide : plus tard)" '^[A-Za-z0-9_.@%+=:,-]+$'
     if [[ -z "$mdp" ]]; then
-      A_FAIRE+=("Créer $cnf : l'utilisateur MariaDB $ADMIN_USER existe déjà (format dans le README)"); return 0
+      A_FAIRE+=("Créer $cnf : l'utilisateur MariaDB $ADMIN_USER existe déjà (format dans docs/reglages.md)"); return 0
     fi
   else
     demander_secret mdp "Mot de passe MariaDB pour $ADMIN_USER (vide : généré)" '^[A-Za-z0-9_.@%+=:,-]{12,}$'
@@ -318,7 +322,7 @@ configurer_cloudflare() {
   if [[ -z "$CF_ZONE" ]]; then info "Pas de zone Cloudflare : publication désactivée"; return 0; fi
   if (( SIMULATION )); then printf '  [simulation] demander le jeton Cloudflare et créer %s (600)\n' "$env"; return 0; fi
   demander_secret jeton "Jeton API Cloudflare (vide : plus tard)" '^[A-Za-z0-9_-]{20,}$'
-  if [[ -z "$jeton" ]]; then A_FAIRE+=("Créer $env avec le jeton Cloudflare (format dans le README)"); return 0; fi
+  if [[ -z "$jeton" ]]; then A_FAIRE+=("Créer $env avec le jeton Cloudflare (voir docs/cloudflare.md)"); return 0; fi
   printf 'CF_API_TOKEN=%s\n' "$jeton" | ecrire_secret "$env"
   info "Jeton Cloudflare enregistré : $env"
   A_FAIRE+=("Vérifier que la règle Access '$CF_POLICY' existe dans Zero Trust (Access > Policies)")

@@ -3,7 +3,7 @@
 # install.sh crée ce fichier à partir du modèle, et ne l'écrase jamais ensuite.
 # Syntaxe bash : CLE="valeur", sans espace autour du signe égal.
 # AUCUN SECRET ICI : ce fichier est lisible par tous. Les secrets et leur
-# emplacement sont décrits dans le README.
+# emplacement sont décrits dans docs/reglages.md.
 
 # --- Profil -------------------------------------------------------------------
 # dev  : les sites tournent sous l'utilisateur administrateur (pool PHP commun).
@@ -32,6 +32,7 @@ CF_ZONE="example.net"
 CF_SUFFIX="-dev"
 # Règle Access réutilisable, à créer dans Zero Trust (Access > Policies)
 CF_POLICY="dev-acces"
+# Un nom différent sur chaque serveur, sinon ils se partagent les visites
 CF_TUNNEL_NAME="vm-dev"
 # Préfixe du nom des applications Access
 CF_APP_PREFIX="dev - "
