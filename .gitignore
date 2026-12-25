@@ -1,0 +1,34 @@
+# --- Secrets : ne jamais versionner -----------------------------------------
+env
+.env
+.env.*
+*.env
+.my.cnf
+*.my.cnf
+token
+*.token
+credentials*
+secrets/
+*.key
+*.pem
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+
+# --- Configuration locale du serveur (seul config.example est versionné) -----
+hostkit.conf
+projet.conf
+config.local
+.claude/settings.local.json
+
+# --- Sauvegardes, journaux, temporaires --------------------------------------
+*.bak
+*.bak-*
+*.log
+*.tmp
+*.sql
+*.sql.gz
+*~
+.*.sw?
+.DS_Store
