@@ -208,7 +208,7 @@ installer_paquets() {
     "php$PHP_VERSION-sqlite3" "php$PHP_VERSION-xml" "php$PHP_VERSION-zip"
     composer nodejs npm tmux jq git curl ca-certificates openssl unattended-upgrades cloudflared
   )
-  if [[ "$PROFIL" == "prod" ]]; then voulus+=(ufw openssh-client); fi
+  if [[ "$PROFIL" == "prod" ]]; then voulus+=(ufw openssh-client rsync); fi
   for p in "${voulus[@]}"; do
     [[ "$(dpkg-query -W -f='${db:Status-Status}' "$p" 2>/dev/null)" == "installed" ]] || manquants+=("$p")
   done

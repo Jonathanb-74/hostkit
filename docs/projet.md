@@ -12,6 +12,9 @@ TACHES=scheduler worker
 PREMIERE_FOIS=php artisan db:seed --force
 # À chaque mise à jour, après celle de la base
 APRES=php artisan db:seed --class=ProviderSeeder --force
+# Données à sauvegarder qui ne sont ni dans git ni dans MariaDB (une ligne par chemin)
+SAUVEGARDER=public/uploads
+SAUVEGARDER=storage/app/private
 # Page à contrôler à la fin
 VERIFIER=/up
 # Ne pas compiler les styles et scripts sur le serveur
@@ -25,12 +28,14 @@ Toutes les lignes sont facultatives. Une ligne inconnue arrête la mise à jour,
 | `TACHES=` | `scheduler`, `worker`, `reverb`, `demon:<script.php>` séparés par des espaces, ou `aucune` | hostkit essaie de deviner, pour Laravel seulement |
 | `PREMIERE_FOIS=` | une commande ; la ligne peut être répétée | rien |
 | `APRES=` | une commande ; la ligne peut être répétée | rien |
+| `SAUVEGARDER=` | un dossier ou un fichier du projet, ou `aucune` ; la ligne peut être répétée | hostkit signale les données qu'il pense oubliées |
 | `VERIFIER=` | un chemin qui commence par `/` | `/` |
 | `FRONT=` | `oui` ou `non` | `oui` |
 
 - **`TACHES`** : hostkit signale celles qui manquent, mais ne les lance pas sans toi. `demon` désigne un
   script PHP qui tourne en continu, par exemple `demon:bin/collecte.php`. Un seul par projet.
 - **`APRES`** : la commande est lancée à l'installation, puis à chaque mise à jour. Elle ne doit donc rien créer en double.
+- **`SAUVEGARDER`** : convient aussi aux bases SQLite, copiées sans risque même pendant leur utilisation.
 - **Les commandes** sont lancées avec bash, à la racine du projet, sans personne pour répondre à une
   question. Si l'une échoue, l'opération s'arrête.
 - **`VERIFIER`** est contrôlée aussi à la première installation. Les paramètres sont acceptés
@@ -75,6 +80,11 @@ commandes tournent sous un même compte, sans sudo. Les pages web n'accèdent qu
    APRES=          commande lancée à chaque mise à jour, après migrate (ligne répétable), et aussi à
                    l'installation, juste après PREMIERE_FOIS : ne mets pas la même dans les deux.
                    Elle doit pouvoir être relancée sans doublon ni écraser des données saisies.
+   SAUVEGARDER=    dossier ou fichier à sauvegarder chaque nuit, chemin relatif à la racine (ligne
+                   répétable), ou aucune. Mets toujours cette ligne. Liste tout ce qui serait perdu
+                   si le serveur disparaissait et qui n'est ni dans git, ni dans MariaDB, ni dans le
+                   .env : fichiers envoyés, documents produits, base SQLite, configuration à part.
+                   Pas les caches ni ce qui se recrée tout seul.
    VERIFIER=       page à contrôler, si / répond normalement même quand le site est en panne. Elle
                    doit répondre 2xx, 3xx, 401 ou 403, y compris juste après l'installation.
    FRONT=non       seulement si hostkit lancerait une compilation inutile : les fichiers compilés
@@ -93,8 +103,7 @@ commandes tournent sous un même compte, sans sudo. Les pages web n'accèdent qu
    chemins absolus, fichiers écrits hors du projet, commandes qui demandent sudo, dépendances de
    développement utilisées en production, limites de durée des tâches longues, extensions PHP
    particulières, serveurs à joindre, pages sensibles sans connexion, documentation devenue fausse.
-   Signale en premier les données que hostkit ne sauvegarde pas : base SQLite, fichiers envoyés par
-   les utilisateurs, configuration hors du .env.
+   Signale en premier les données qui resteraient sans sauvegarde.
 
 5. Montre-moi le .hostkit, les changements de .env.example et tes remarques. Ne modifie rien d'autre.
    Attends mon accord avant de committer, puis avant de pousser.

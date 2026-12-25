@@ -97,6 +97,18 @@ function alertes(array $etat, int $maintenant): array
         if ($prod && $p['taches_manquantes']) {
             $a[] = [$p['nom'], 'À lancer, semble nécessaire : '.implode(', ', array_map('nomTache', $p['taches_manquantes']))];
         }
+        if ($prod && $p['donnees_oubliees']) {
+            $a[] = [$p['nom'], 'Données peut-être jamais sauvegardées : '.implode(', ', array_slice($p['donnees_oubliees'], 0, 5))
+                .(count($p['donnees_oubliees']) > 5 ? '…' : '')];
+        }
+        if ($prod && $p['fichiers_declares']) {
+            $copie = $p['copies'][0] ?? null;
+            if ($copie === null) {
+                $a[] = [$p['nom'], "Les fichiers n'ont jamais été sauvegardés"];
+            } elseif ($maintenant - $copie > 26 * 3600) {
+                $a[] = [$p['nom'], 'Dernière sauvegarde des fichiers '.ilya($copie, $maintenant)];
+            }
+        }
         // 26 h : la sauvegarde de la nuit ne part pas toujours à la même minute
         if ($prod && $p['base'] !== null) {
             $derniere = $p['sauvegardes'][0]['date'] ?? null;

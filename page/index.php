@@ -104,9 +104,14 @@ if (is_array($etat)) {
       </td>
       <td data-l="Dernière sauvegarde">
         <?php if ($p['sauvegardes']) { ?>
-        <?= e(ilya($p['sauvegardes'][0]['date'], $maintenant)) ?>
-        <span class="note"><?= e(taille($p['sauvegardes'][0]['taille'])) ?></span>
-        <?php } else { ?><span class="note"><?= $p['base'] === null ? 'pas de base' : 'jamais' ?></span><?php } ?>
+        <div>Base <?= e(ilya($p['sauvegardes'][0]['date'], $maintenant)) ?>
+        <span class="note"><?= e(taille($p['sauvegardes'][0]['taille'])) ?></span></div>
+        <?php } elseif ($p['base'] !== null) { ?><div>Base <span class="note">jamais</span></div><?php } ?>
+        <?php if ($p['copies']) { ?>
+        <div>Fichiers <?= e(ilya($p['copies'][0], $maintenant)) ?></div>
+        <?php } elseif ($p['fichiers_declares']) { ?><div>Fichiers <span class="note">jamais</span></div><?php } ?>
+        <?php if ($p['base'] === null && ! $p['fichiers_declares'] && ! $p['sauvegardes'] && ! $p['copies']) { ?><span class="note">rien de déclaré</span><?php } ?>
+        <?php if ($p['donnees_oubliees']) { ?><span class="note">Non déclaré : <?= e(implode(', ', $p['donnees_oubliees'])) ?></span><?php } ?>
       </td>
     </tr>
     <?php } ?>
@@ -114,11 +119,11 @@ if (is_array($etat)) {
   </table>
   <?php } ?>
 
-  <h2>Sauvegardes</h2>
+  <h2>Sauvegardes des bases</h2>
   <p class="intro"><?= $prod
-      ? 'Chaque base est sauvegardée la nuit et avant chaque mise à jour, puis gardée '.e($etat['sauvegarde_jours']).' jours.'
-      : 'Sur un serveur de développement, une base est sauvegardée seulement sur demande.' ?>
-    Elles sont sur ce serveur : garde aussi une copie ailleurs.</p>
+      ? 'Les bases et les fichiers déclarés sont sauvegardés la nuit et avant chaque mise à jour, puis gardés '.e($etat['sauvegarde_jours']).' jours.'
+      : 'Sur un serveur de développement, les données sont sauvegardées seulement sur demande.' ?>
+    Tout est sur ce serveur : garde aussi une copie ailleurs.</p>
   <?php
   $listes = [[$sauvegardes, ''], [$etat['anciennes_sauvegardes'], ' (projet retiré)']];
   if (! $sauvegardes && ! $etat['anciennes_sauvegardes']) { ?><p>Aucune sauvegarde faite par hostkit.</p><?php }

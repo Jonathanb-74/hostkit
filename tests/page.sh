@@ -8,7 +8,7 @@ HOSTKIT_DIR="$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")"
 projet() {
   jq -nc --arg n "$1" '{nom:$n, type:"site", local:"http://\($n).prod.local", public:"https://\($n).example.net", acces:"protege",
     depot:"https://github.com/moi/\($n)", version:{commit:"1a2b3c4", sujet:"Ajoute la recherche", date:(now-86400|floor)},
-    code:"200", session:null, php:"8.5", base:$n, taches:[], taches_manquantes:[],
+    code:"200", session:null, php:"8.5", base:$n, taches:[], taches_manquantes:[], fichiers_declares:[], donnees_oubliees:[], copies:[],
     sauvegardes:[{taille:2400000, date:(now-7200|floor)}, {taille:2300000, date:(now-93600|floor)}]} | '"$2"
 }
 # etat <filtre jq> : lit les projets sur l'entrée standard
@@ -53,6 +53,11 @@ projet blog .                               | etat '.disque.libre=9000000000' | 
 projet blog .                               | etat '.pannes=["hostkit-sauvegarde.service"]' | essai "sauvegarde en échec" "sauvegarde automatique a échoué"
 projet blog .                               | etat '.date-=3600' | essai "collecte arrêtée" "ne sont plus à jour"
 projet blog '.version=null | .local=null | .code=null | .public=null | .acces=null | .depot=null' | etat . | essai "site vide" "non publié"
+projet blog '.donnees_oubliees=["public/uploads"]' | etat . | essai "données oubliées" "jamais sauvegardées : public/uploads"
+projet blog '.fichiers_declares=["data"]'   | etat . | essai "fichiers jamais copiés" "jamais été sauvegardés"
+projet blog '.fichiers_declares=["data"] | .copies=[(now-7200|floor)]' | etat . | essai "fichiers copiés" "Tout va bien"
+projet blog '.fichiers_declares=["data"] | .copies=[(now-200000|floor)]' | etat . | essai "copie trop ancienne" "sauvegarde des fichiers il y a 2 jours"
+projet blog '.donnees_oubliees=["x"]'       | etat '.profil="dev"' | essai "dev : données oubliées sans alerte" "Tout va bien"
 true                                        | etat . | essai "aucun projet" "Aucun projet"
 projet blog '.version.sujet="<script>alert(1)</script>"' | etat . | essai "texte piégé neutralisé" "&lt;script&gt;" "<script"
 projet blog '.depot="javascript:alert(1)"'  | etat . | essai "lien piégé neutralisé" "Dépôt" "javascript:"

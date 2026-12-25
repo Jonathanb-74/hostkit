@@ -69,6 +69,7 @@ tests/rendu.sh
 tests/confiance.sh
 tests/taches.sh
 tests/page.sh
+tests/fichiers.sh
 tests/apache.sh
 tests/cloudflare.sh
 ```

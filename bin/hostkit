@@ -19,6 +19,8 @@ HOSTKIT_DIR="$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")"
 source "$HOSTKIT_DIR/lib/commun.sh"
 # shellcheck source=../lib/prod.sh
 source "$HOSTKIT_DIR/lib/prod.sh"
+# shellcheck source=../lib/fichiers.sh
+source "$HOSTKIT_DIR/lib/fichiers.sh"
 # shellcheck source=../lib/page.sh
 source "$HOSTKIT_DIR/lib/page.sh"
 charger_config
@@ -57,7 +59,7 @@ Usage :
 
   hostkit workers <nom> scheduler|worker|reverb|demon:<script.php>...
                                   (installe les tâches de fond ; - pour les retirer)
-  hostkit sauvegarde <nom>|--tous (sauvegarde la base et le .env)
+  hostkit sauvegarde <nom>|--tous (sauvegarde la base, le .env et les fichiers déclarés)
 
 Profil prod :
   hostkit new <nom> --git <url-https> [--web] [--db] [--php <version>]

@@ -213,6 +213,8 @@ lire_recette() {
       APRES=?*)    R_APRES+=("${ligne#*=}") ;;
       PREMIERE_FOIS=?*) R_PREMIERE+=("${ligne#*=}") ;;
       TACHES=?*)   valider_taches "${ligne#*=}" || die "TACHES invalide dans .hostkit : ${ligne#*=}" ;;
+      SAUVEGARDER=aucune) ;;
+      SAUVEGARDER=?*) valider_chemin_sauvegarde "${ligne#*=}" || die "SAUVEGARDER invalide dans .hostkit : ${ligne#*=}" ;;
       FRONT=oui|FRONT=non) R_FRONT="${ligne#*=}" ;;
       VERIFIER=/*) R_VERIFIER="${ligne#*=}" ;;
       *)           die "ligne non reconnue dans .hostkit : $ligne" ;;
@@ -301,8 +303,8 @@ deployer() {
   ( umask 077; : > "$D_JOURNAL" )
 
   # 1. Sauvegarde, puis maintenance
-  if [[ -n "$(conf_get "$nom" DB)" ]]; then
-    info "Sauvegarde de la base"
+  if a_sauvegarder "$nom"; then
+    info "Sauvegarde des données"
     sauvegarder "$nom" || die "sauvegarde impossible : rien n'a été changé"
     D_SAUVEGARDE="$S_FICHIER"
   fi
@@ -357,7 +359,12 @@ deployer() {
     etape "Contrôle de la page $R_VERIFIER" verifier_reponse "$nom" "$R_VERIFIER"
   fi
   vert "'$nom' est à jour (${cible:0:10})"
+  # Fichiers déclarés pour la première fois : ne pas attendre la nuit
+  if [[ -n "$(chemins_presents "$nom")" ]] && ! sudo test -d "$SAUVEGARDES_FICHIERS/$nom"; then
+    sauvegarder_fichiers "$nom" || true
+  fi
   signaler_taches "$nom"
+  signaler_donnees "$nom"
 }
 
 cmd_deploy() {
@@ -492,22 +499,30 @@ cmd_workers() {
 }
 
 # -------------------------------------------------------------- sauvegardes --
-# sauvegarder <nom> : base compressée et .env, lisibles par root seulement
+a_sauvegarder() { [[ -n "$(conf_get "$1" DB)" || -n "$(chemins_declares "$1" 2>/dev/null)" ]]; }
+
+# sauvegarder <nom> : base compressée, .env et fichiers déclarés, lisibles par root seulement
 sauvegarder() {
-  local nom="$1" base dossier env
+  local nom="$1" base dossier env date; date=$(date +%Y%m%d-%H%M%S)
+  a_sauvegarder "$nom" || { rouge "'$nom' n'a ni base ni fichiers à sauvegarder"; return 1; }
   base=$(conf_get "$nom" DB); dossier="$SAUVEGARDES_BASES/$nom"
-  S_FICHIER="$dossier/$(date +%Y%m%d-%H%M%S).sql.gz"
-  [[ -n "$base" ]] || { rouge "'$nom' n'a pas de base"; return 1; }
+  S_FICHIER="$dossier/$date.sql.gz"
   sudo install -d -m 700 "$dossier" || return 1
-  if ! sudo mariadb-dump --single-transaction --routines --triggers "$base" | gzip \
+  if [[ -z "$base" ]]; then S_FICHIER=""
+  elif ! sudo mariadb-dump --single-transaction --routines --triggers "$base" | gzip \
       | sudo install -m 600 /dev/stdin "$S_FICHIER.partiel"; then
     sudo rm -f "$S_FICHIER.partiel"; rouge "Sauvegarde de '$base' impossible"; return 1
   fi
-  sudo mv "$S_FICHIER.partiel" "$S_FICHIER" || return 1
+  if [[ -n "$S_FICHIER" ]]; then
+    sudo mv "$S_FICHIER.partiel" "$S_FICHIER" || return 1
+    info "Sauvegarde : $S_FICHIER"
+  fi
   env="$(dossier_projet "$nom")/.env"
-  if tester "$nom" -f "$env"; then sudo install -m 600 "$env" "${S_FICHIER%.sql.gz}.env" || return 1; fi
+  if tester "$nom" -f "$env"; then
+    sudo install -m 600 "$env" "$dossier/$date.env" || return 1
+  fi
   sudo find "$dossier" -type f -mtime "+$SAUVEGARDE_JOURS" -delete || return 1
-  info "Sauvegarde : $S_FICHIER"
+  sauvegarder_fichiers "$nom"
 }
 
 cmd_sauvegarde() {
@@ -517,7 +532,8 @@ cmd_sauvegarde() {
   shopt -s nullglob
   for f in "$CONF_DIR"/*.env; do
     nom=$(basename "$f" .env)
-    [[ -n "$(conf_get "$nom" DB)" ]] || continue
+    [[ "$nom" != _* ]] || continue
+    a_sauvegarder "$nom" || continue
     sauvegarder "$nom" || echecs=$((echecs + 1))
   done
   (( echecs == 0 )) || die "$echecs sauvegarde(s) en échec"
@@ -554,6 +570,7 @@ status_site() {
   f=$(fichier_programmes "$nom")
   if [[ -f "$f" ]]; then sudo supervisorctl status | grep -E "^$nom(-(scheduler|worker|reverb))?[: ]" || true; fi
   signaler_taches "$nom"
+  signaler_donnees "$nom"
 }
 
 logs_site() {

@@ -84,10 +84,15 @@ pour que Claude le fasse.
 
 ## Sauvegardes
 
-Les bases et les fichiers `.env` sont sauvegardés chaque nuit et avant chaque mise à jour, dans
-`/var/backups/hostkit/bases`. Ils sont conservés 14 jours.
+Chaque nuit et avant chaque mise à jour, hostkit sauvegarde dans `/var/backups/hostkit` :
 
-- **Les fichiers envoyés par les visiteurs ne sont pas inclus.**
+- `bases/` : les bases MariaDB et les fichiers `.env` ;
+- `fichiers/` : les dossiers et bases SQLite que le projet déclare avec `SAUVEGARDER=` dans son
+  [`.hostkit`](projet.md). Un fichier qui ne change pas n'occupe la place qu'une fois.
+
+Tout est conservé 14 jours.
+
+- Si un site a des fichiers non déclarés, hostkit le signale après la mise à jour et sur la page d'état.
 - Ces sauvegardes sont sur le même serveur. Copie-les ailleurs, ou sauvegarde toute la machine.
 
 Pour restaurer une base (cela remplace son contenu actuel) :
@@ -95,3 +100,12 @@ Pour restaurer une base (cela remplace son contenu actuel) :
 ```bash
 sudo sh -c 'zcat /var/backups/hostkit/bases/blog/DATE.sql.gz | mariadb blog'
 ```
+
+Pour remettre un dossier (les fichiers actuels du même nom sont remplacés, les autres sont gardés) :
+
+```bash
+sudo rsync -aR /var/backups/hostkit/fichiers/blog/DATE/./public/uploads /srv/www/blog/site/
+```
+
+Pour une base SQLite, arrête d'abord les tâches de fond du site, et supprime les fichiers `-wal` et
+`-shm` placés à côté d'elle.

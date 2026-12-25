@@ -50,10 +50,10 @@ acces_public() {
 
 paquets_a_mettre_a_jour() { apt list --upgradable 2>/dev/null | grep -c upgradable || true; }   # 0 paquet n'est pas une erreur
 
-# etat_projet <nom> <sortie de supervisorctl status> <sauvegardes en JSON>
+# etat_projet <nom> <sortie de supervisorctl status> <sauvegardes en JSON> <copies de fichiers en JSON>
 etat_projet() {
   local nom="$1" programmes="$2" sauvegardes="$3" type=projet local_url="" public="" acces="" depot
-  local commit="" sujet="" date="" code="" session="" taches='[]' utiles="" manquantes=""
+  local commit="" sujet="" date="" code="" session="" taches='[]' utiles="" manquantes="" oubliees="" declares=""
   if est_protege "$nom"; then type=gestion; elif est_site "$nom"; then type=site; fi
 
   if [[ "$type" == site ]]; then depot=$(conf_get "$nom" GIT)
@@ -78,21 +78,28 @@ etat_projet() {
     manquantes=$(jq -r '.[].nom' <<< "$taches" | { grep -vxF -f - <(printf '%s\n' "$utiles") || true; } | sed '/^$/d')
   fi
 
+  if [[ "$type" != gestion ]]; then
+    declares=$(chemins_presents "$nom")
+    oubliees=$(en_cache "oubliees-$nom-${commit:-aucun}" 3600 donnees_oubliees "$nom")
+  fi
+
   jq -nc --arg nom "$nom" --arg type "$type" --arg local "$local_url" --arg public "${public:+https://$public}" \
     --arg acces "$acces" --arg depot "$(lien_depot "$depot")" --arg commit "$commit" --arg sujet "$sujet" \
     --arg date "$date" --arg code "$code" --arg session "$session" --arg php "$(php_site "$nom")" \
-    --arg base "$(conf_get "$nom" DB)" --arg manquantes "$manquantes" \
+    --arg base "$(conf_get "$nom" DB)" --arg manquantes "$manquantes" --arg declares "$declares" --arg oubliees "$oubliees" --argjson copies "$4" \
     --argjson taches "$taches" --argjson sauvegardes "$sauvegardes" '
+    def lignes: split("\n") | map(select(. != ""));
     def vide: if . == "" then null else . end;
     {nom:$nom, type:$type, local:($local|vide), public:($public|vide), acces:($acces|vide), depot:($depot|vide),
      version:(if $commit == "" then null else {commit:$commit, sujet:$sujet, date:($date|tonumber)} end),
      code:($code|vide), session:($session|vide), php:$php, base:($base|vide), taches:$taches,
-     taches_manquantes:($manquantes | split("\n") | map(select(. != ""))),
+     taches_manquantes:($manquantes | lignes), fichiers_declares:($declares | lignes),
+     donnees_oubliees:($oubliees | lignes), copies:($copies[$nom] // []),
      sauvegardes:($sauvegardes[$nom] // [])}'
 }
 
 collecter_etat() {
-  local d nom noms=() programmes sauvegardes dossiers mem disque echecs pannes
+  local d nom noms=() programmes sauvegardes copies dossiers mem disque echecs pannes
   shopt -s nullglob
   dossiers=("$PROJETS_DIR"/*/)
   if [[ "$PROFIL" == "prod" ]]; then dossiers+=("$WWW_DIR"/*/); fi
@@ -107,6 +114,12 @@ collecter_etat() {
   sauvegardes=$({ sudo -n find "$SAUVEGARDES_BASES" -mindepth 2 -maxdepth 2 -type f -name '*.sql.gz' -printf '%P\t%s\t%Ts\n' 2>/dev/null || true; } \
     | jq -Rnc '[inputs | split("\t") | {nom:(.[0]|split("/")[0]), taille:(.[1]|tonumber), date:(.[2]|tonumber)}]
                | group_by(.nom) | map({key:.[0].nom, value:(sort_by(-.date) | map(del(.nom)))}) | from_entries')
+  # { "blog": [date, ...] }, la plus récente d'abord
+  copies=$({ sudo -n find "$SAUVEGARDES_FICHIERS" -mindepth 2 -maxdepth 2 -type d -regextype posix-extended \
+      -regex '.*/[0-9]{8}-[0-9]{6}' -printf '%P\n' 2>/dev/null || true; } \
+    | while IFS=/ read -r nom d; do printf '%s\t%s\n' "$nom" "$(date -d "${d:0:8} ${d:9:2}:${d:11:2}:${d:13:2}" +%s)"; done \
+    | jq -Rnc '[inputs | split("\t") | {nom:.[0], date:(.[1]|tonumber)}]
+               | group_by(.nom) | map({key:.[0].nom, value:(map(.date) | sort | reverse)}) | from_entries')
   mem=$(free -b | awk '/^Mem:/ {printf "{\"total\":%s,\"libre\":%s}", $2, $7}')
   disque=$(df -B1 --output=size,avail / | awk 'NR == 2 {printf "{\"total\":%s,\"libre\":%s}", $1, $2}')
   echecs=$(systemctl list-units --failed --plain --no-legend 2>/dev/null | awk '{print $1}')
@@ -114,7 +127,7 @@ collecter_etat() {
 
   # shellcheck disable=SC1091
   # Un projet abîmé ne doit pas empêcher d'afficher les autres
-  for nom in "${noms[@]}"; do etat_projet "$nom" "$programmes" "${sauvegardes:-{\}}" </dev/null || true; done \
+  for nom in "${noms[@]}"; do etat_projet "$nom" "$programmes" "${sauvegardes:-{\}}" "${copies:-{\}}" </dev/null || true; done \
     | jq -sc --argjson sauvegardes "${sauvegardes:-{\}}" --argjson mem "$mem" --argjson disque "$disque" --argjson pannes "$pannes" \
       --arg serveur "$(hostname -s)" --arg profil "$PROFIL" --arg systeme "$(. /etc/os-release && echo "$PRETTY_NAME")" \
       --arg fuseau "$(timedatectl show -p Timezone --value 2>/dev/null)" \
