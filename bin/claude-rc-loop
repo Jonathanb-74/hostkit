@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Lancé par claude-rc@<nom>.service dans tmux. Ne pas lancer à la main.
+nom="$1"
+conf="$HOME/.config/claude-rc/$nom.env"
+SPAWN_MODE=same-dir
+# shellcheck disable=SC1090
+[[ -f "$conf" ]] && source "$conf"
+delai=10
+while true; do
+  debut=$(date +%s)
+  claude remote-control --spawn "$SPAWN_MODE" --remote-control-session-name-prefix "$nom"
+  code=$?
+  duree=$(( $(date +%s) - debut ))
+  # Arrêt rapide = probablement une erreur : on espace les relances (max 5 min)
+  if (( duree < 60 )); then
+    delai=$(( delai * 2 )); (( delai > 300 )) && delai=300
+  else
+    delai=10
+  fi
+  echo "[$(date '+%F %T')] remote-control arrêté (code $code), relance dans ${delai}s..."
+  sleep "$delai"
+done

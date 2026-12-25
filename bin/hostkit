@@ -1,0 +1,848 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  projet : gestion des projets Claude Code (Remote Control) sur la VM de dev
+#
+#  Installation (une fois) :
+#     install -m 755 projet ~/bin/projet && projet setup
+#
+#  Usage : projet help
+#
+#  Réglages globaux : ~/.config/claude-rc/projet.conf (créé par 'projet setup')
+#     WEB_DOMAIN=dev.local                        -> sites en <nom>.dev.local
+#     PHP_SOCK=/run/php/php8.5-fpm-dev.sock       -> pool PHP-FPM de l'utilisateur dev
+# =============================================================================
+set -euo pipefail
+
+# Les outils Apache (apache2ctl, a2ensite) sont dans /usr/sbin, absent du PATH des services
+export PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
+
+PROJETS_DIR="${PROJETS_DIR:-$HOME/projets}"
+CONF_DIR="$HOME/.config/claude-rc"
+BIN_DIR="$HOME/bin"
+LOOP="$BIN_DIR/claude-rc-loop"
+UNIT="/etc/systemd/system/claude-rc@.service"
+LOCK="$CONF_DIR/.lock"
+TIMEOUT="${PROJET_TIMEOUT:-90}"   # secondes d'attente du démarrage de Remote Control
+PROTEGES="mgmt"                   # projets qu'on ne peut arrêter qu'avec --force
+GLOBAL_CONF="$CONF_DIR/projet.conf"
+SITES_DIR="/etc/apache2/sites-available"
+CF_ENV="$HOME/.config/cloudflare/env"
+CF_API="https://api.cloudflare.com/client/v4"
+
+# Valeurs par défaut, remplaçables dans projet.conf
+WEB_DOMAIN="dev.local"
+PHP_SOCK="/run/php/php8.5-fpm-dev.sock"
+# shellcheck disable=SC1090
+[[ -f "$GLOBAL_CONF" ]] && source "$GLOBAL_CONF"
+
+# ---------------------------------------------------------------- affichage --
+rouge() { printf '\e[31m%s\e[0m\n' "$*" >&2; }
+vert()  { printf '\e[32m%s\e[0m\n' "$*"; }
+info()  { printf '→ %s\n' "$*"; }
+die()   { rouge "Erreur : $*"; exit 1; }
+
+usage() {
+  cat <<'EOF'
+Usage :
+  projet new <nom> [--git <url-https>] [--spawn same-dir|worktree]
+                   [--web [--root <dossier>] [--alias <domaine>]...] [--db]
+  projet list
+  projet status <nom>
+  projet logs <nom>
+  projet attach <nom>
+  projet restart <nom>
+  projet stop <nom> [--force]
+  projet remove <nom> [--force]   (arrête et désactive service + site ; dossier et base conservés)
+
+  projet web <nom> [--root <dossier>] [--alias <domaine>]... [--ws-proxy <port>|-]
+                                  (crée / met à jour le site Apache du projet)
+  projet web-off <nom>            (désactive le site Apache du projet)
+  projet db <nom>                 (crée la base MariaDB du projet si elle n'existe pas)
+
+  projet tunnel <nom>             (publie https://<nom><suffixe>.<zone> via Cloudflare Tunnel + Access)
+  projet tunnel-off <nom>         (retire la publication : DNS, route du tunnel, app Access)
+
+  projet info [<nom>]             (résumé du projet ; sans nom : projet du dossier courant)
+
+  projet setup                    (installe / met à jour la boucle, le service et les réglages)
+
+Racine web par défaut : public/ si le projet a un fichier artisan ou un dossier public/,
+sinon la racine du projet. --root la fixe (ex. --root public, --root .).
+EOF
+  exit "${1:-0}"
+}
+
+# ---------------------------------------------------------------- contrôles --
+valider_nom() {
+  [[ -n "${1:-}" ]] || die "nom de projet manquant"
+  [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,39}$ ]] \
+    || die "nom invalide '$1' : minuscules, chiffres et tirets uniquement (40 caractères max)"
+}
+
+prerequis() {
+  [[ $EUID -ne 0 ]]                 || die "à lancer avec ton utilisateur, pas en root"
+  command -v claude >/dev/null      || die "claude introuvable dans le PATH"
+  command -v tmux   >/dev/null      || die "tmux n'est pas installé (sudo apt install -y tmux)"
+  command -v git    >/dev/null      || die "git n'est pas installé (sudo apt install -y git)"
+  command -v flock  >/dev/null      || die "flock introuvable (paquet util-linux)"
+  sudo -n true 2>/dev/null          || die "sudo sans mot de passe requis pour gérer les services"
+}
+
+verrou() {
+  mkdir -p "$CONF_DIR"
+  exec 9>"$LOCK"
+  flock -n 9 || die "une autre opération 'projet' est déjà en cours"
+}
+
+est_protege() {
+  local n
+  for n in $PROTEGES; do [[ "$1" == "$n" ]] && return 0; done
+  return 1
+}
+
+service()  { printf 'claude-rc@%s' "$1"; }
+etat()     { systemctl is-active  "$(service "$1")" 2>/dev/null || true; }
+activation(){ systemctl is-enabled "$(service "$1")" 2>/dev/null || true; }
+
+# Configuration par projet : ~/.config/claude-rc/<nom>.env (CLE=valeur, sans espaces)
+conf_file() { printf '%s/%s.env' "$CONF_DIR" "$1"; }
+conf_get() {
+  local f; f=$(conf_file "$1")
+  [[ -f "$f" ]] || return 0
+  sed -n "s/^$2=//p" "$f" | tail -1
+}
+conf_set() {
+  local f; f=$(conf_file "$1")
+  mkdir -p "$CONF_DIR"; touch "$f"
+  { grep -v "^$2=" "$f" || true; printf '%s=%s\n' "$2" "$3"; } > "$f.tmp"
+  mv "$f.tmp" "$f"
+}
+
+site_nom()     { printf 'projet-%s' "$1"; }
+site_fichier() { printf '%s/%s.conf' "$SITES_DIR" "$(site_nom "$1")"; }
+site_actif()   { [[ -e "/etc/apache2/sites-enabled/$(site_nom "$1").conf" ]]; }
+
+# Contenu de la fenêtre tmux du projet (lignes repliées rejointes)
+pane() { tmux -L "$1" capture-pane -p -J -t "$1" -S "-${2:-80}" 2>/dev/null || true; }
+
+# ------------------------------------------------------------------- setup --
+cmd_setup() {
+  prerequis
+  mkdir -p "$PROJETS_DIR" "$CONF_DIR" "$BIN_DIR"
+
+  # 1. Script de boucle : relance claude remote-control s'il s'arrête
+  local tmp; tmp=$(mktemp)
+  cat > "$tmp" <<'EOF'
+#!/usr/bin/env bash
+# Lancé par claude-rc@<nom>.service dans tmux. Ne pas lancer à la main.
+nom="$1"
+conf="$HOME/.config/claude-rc/$nom.env"
+SPAWN_MODE=same-dir
+# shellcheck disable=SC1090
+[[ -f "$conf" ]] && source "$conf"
+delai=10
+while true; do
+  debut=$(date +%s)
+  claude remote-control --spawn "$SPAWN_MODE" --remote-control-session-name-prefix "$nom"
+  code=$?
+  duree=$(( $(date +%s) - debut ))
+  # Arrêt rapide = probablement une erreur : on espace les relances (max 5 min)
+  if (( duree < 60 )); then
+    delai=$(( delai * 2 )); (( delai > 300 )) && delai=300
+  else
+    delai=10
+  fi
+  echo "[$(date '+%F %T')] remote-control arrêté (code $code), relance dans ${delai}s..."
+  sleep "$delai"
+done
+EOF
+  install -m 755 "$tmp" "$LOOP"
+  rm -f "$tmp"
+  info "Script de boucle installé : $LOOP"
+
+  # 2. Modèle de service systemd (réinstallé seulement s'il a changé)
+  local user; user=$(id -un)
+  tmp=$(mktemp)
+  cat > "$tmp" <<EOF
+[Unit]
+Description=Claude Code Remote Control - %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=forking
+User=$user
+Environment=HOME=$HOME
+Environment=TERM=xterm-256color
+Environment=PATH=$HOME/.local/bin:$HOME/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+WorkingDirectory=$PROJETS_DIR/%i
+ExecStartPre=-/usr/bin/tmux -L %i kill-server
+ExecStart=/usr/bin/tmux -L %i new-session -d -s %i -x 200 -y 50 $LOOP %i
+ExecStop=/usr/bin/tmux -L %i kill-server
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  if ! cmp -s "$tmp" "$UNIT"; then
+    sudo install -m 644 "$tmp" "$UNIT"
+    sudo systemctl daemon-reload
+    info "Modèle de service installé : $UNIT"
+  else
+    info "Modèle de service déjà à jour"
+  fi
+  rm -f "$tmp"
+
+  # 3. Réglages globaux (créés une fois, jamais écrasés)
+  if [[ ! -f "$GLOBAL_CONF" ]]; then
+    printf 'WEB_DOMAIN=%s\nPHP_SOCK=%s\n' "$WEB_DOMAIN" "$PHP_SOCK" > "$GLOBAL_CONF"
+    info "Réglages créés : $GLOBAL_CONF"
+  fi
+  vert "Setup OK"
+}
+
+# ------------------------------------------- attente démarrage + réponses --
+attendre_demarrage() {
+  local nom="$1" fin contenu
+  local r_trust=0 r_rc=0 r_spawn=0
+  fin=$(( $(date +%s) + TIMEOUT ))
+  info "Attente de Remote Control (max ${TIMEOUT}s)..."
+
+  while (( $(date +%s) < fin )); do
+    sleep 2
+
+    if [[ "$(etat "$nom")" == "failed" ]]; then
+      rouge "Le service a échoué :"
+      systemctl status "$(service "$nom")" --no-pager -n 15 >&2 || true
+      return 1
+    fi
+
+    contenu=$(pane "$nom")
+
+    # Questions du premier lancement : on y répond une seule fois chacune
+    if (( ! r_trust )) && grep -qiE 'Trust .*\[y/N\]' <<<"$contenu"; then
+      info "Confiance dans le dossier : réponse 'y'"
+      tmux -L "$nom" send-keys -t "$nom" y Enter; r_trust=1; continue
+    fi
+    if (( ! r_rc )) && grep -qi 'Enable Remote Control' <<<"$contenu"; then
+      info "Activation de Remote Control : réponse 'y'"
+      tmux -L "$nom" send-keys -t "$nom" y Enter; r_rc=1; continue
+    fi
+    if (( ! r_spawn )) && grep -qi 'Spawn mode for this project' <<<"$contenu"; then
+      info "Mode de création des sessions : réponse '1' (same-dir)"
+      tmux -L "$nom" send-keys -t "$nom" 1 Enter; r_spawn=1; continue
+    fi
+
+    # Erreurs connues
+    if grep -qiE 'must be logged in|requires a claude\.ai subscription|subscription auth|full-scope login' <<<"$contenu"; then
+      rouge "Claude n'est pas connecté avec un compte claude.ai."
+      rouge "Lance 'claude auth login', puis 'projet restart $nom'."
+      return 1
+    fi
+    if grep -qi 'Workspace not trusted' <<<"$contenu"; then
+      rouge "Dossier non approuvé. Lance 'projet attach $nom' et réponds à la question."
+      return 1
+    fi
+
+    # Succès : une URL de session claude.ai/code s'affiche
+    if grep -qE 'https://claude\.ai/code[/?][^[:space:]]+' <<<"$contenu"; then
+      vert "Remote Control actif pour '$nom'"
+      grep -oE 'https://claude\.ai/code[/?][^[:space:]]+' <<<"$contenu" | tail -1
+      return 0
+    fi
+  done
+
+  rouge "Pas de confirmation après ${TIMEOUT}s. Dernières lignes affichées :"
+  pane "$nom" | grep -v '^[[:space:]]*$' | tail -20 >&2
+  rouge "Regarde en direct avec : projet attach $nom"
+  return 1
+}
+
+# ---------------------------------------------------------------------- new --
+cmd_new() {
+  local nom="" git_url="" spawn="same-dir" web=0 db=0 root="" aliases=()
+  while (( $# )); do
+    case "$1" in
+      --git)   git_url="${2:-}"; [[ -n "$git_url" ]] || die "--git attend une URL"; shift 2 ;;
+      --spawn) spawn="${2:-}"; shift 2 ;;
+      --web)   web=1; shift ;;
+      --db)    db=1; shift ;;
+      --root)  root="${2:-}"; web=1; shift 2 ;;
+      --alias) aliases+=("${2:-}"); web=1; shift 2 ;;
+      -*)      die "option inconnue : $1" ;;
+      *)       [[ -z "$nom" ]] || die "un seul nom de projet attendu"; nom="$1"; shift ;;
+    esac
+  done
+  valider_nom "$nom"
+  [[ "$spawn" == "same-dir" || "$spawn" == "worktree" ]] || die "--spawn : same-dir ou worktree"
+  [[ -z "$git_url" || "$git_url" == https://* ]] \
+    || die "utilise l'URL HTTPS du dépôt (https://github.com/...), l'accès se fait par token"
+
+  [[ -z "$root" ]] || valider_root "$root"
+  local a; for a in "${aliases[@]}"; do valider_domaine "$a"; done
+  if (( web )); then prerequis_web; fi
+  if (( db )); then prerequis_db; fi
+
+  prerequis
+  verrou
+  [[ -x "$LOOP" && -f "$UNIT" ]] || cmd_setup
+
+  local dir="$PROJETS_DIR/$nom"
+  [[ "$(etat "$nom")" != "active" ]] || die "le projet '$nom' tourne déjà (projet status $nom)"
+
+  # 1. Dossier / dépôt
+  if [[ -n "$git_url" ]]; then
+    if [[ -d "$dir/.git" ]]; then
+      info "Dépôt déjà présent dans $dir, clone ignoré"
+    elif [[ -d "$dir" && -n "$(ls -A "$dir")" ]]; then
+      die "$dir existe déjà et n'est pas vide"
+    else
+      info "Clone de $git_url"
+      git clone "$git_url" "$dir"
+    fi
+  else
+    mkdir -p "$dir"
+    if [[ ! -d "$dir/.git" ]]; then
+      git -C "$dir" init -q -b main
+      info "Dossier créé et dépôt git initialisé : $dir"
+    else
+      info "Dossier existant réutilisé : $dir"
+    fi
+  fi
+
+  if [[ "$spawn" == "worktree" ]] && ! git -C "$dir" rev-parse --verify -q HEAD >/dev/null; then
+    die "le mode worktree demande au moins un commit dans le dépôt"
+  fi
+
+  # 2. Configuration du projet
+  conf_set "$nom" SPAWN_MODE "$spawn"
+
+  # 3. Site web et base (avant la session : Claude les trouve prêts)
+  if (( web )); then
+    do_web "$nom" "$root" "$(IFS=,; echo "${aliases[*]}")"
+  fi
+  if (( db )); then do_db "$nom"; fi
+
+  # 4. Service
+  info "Activation du service $(service "$nom")"
+  sudo systemctl enable --now "$(service "$nom")"
+
+  # 5. Vérification
+  if attendre_demarrage "$nom"; then
+    vert "Projet '$nom' prêt. Retrouve-le dans claude.ai/code ou l'onglet Code de l'app."
+  else
+    rouge "Le service est activé mais Remote Control n'a pas confirmé son démarrage."
+    exit 1
+  fi
+}
+
+# ---------------------------------------------------------------- web / db --
+valider_root() {
+  [[ "$1" =~ ^[A-Za-z0-9._/-]+$ && ! "$1" =~ (^|/)\.\.(/|$) && "$1" != /* ]] \
+    || die "racine web invalide '$1' : chemin relatif au projet, sans '..' (ex. public, ., web/public)"
+}
+
+valider_domaine() {
+  [[ "$1" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] \
+    || die "nom de domaine invalide '$1'"
+}
+
+valider_port() {
+  [[ "$1" =~ ^[0-9]{1,5}$ ]] && (( $1 >= 1 && $1 <= 65535 )) \
+    || die "port invalide '$1' (1 à 65535)"
+}
+
+prerequis_web() {
+  command -v apache2ctl >/dev/null || die "Apache n'est pas installé"
+  [[ -S "$PHP_SOCK" ]] || die "socket PHP-FPM introuvable : $PHP_SOCK (vérifie PHP_SOCK dans $GLOBAL_CONF)"
+  apache2ctl -M 2>/dev/null | grep -q proxy_fcgi \
+    || die "module Apache proxy_fcgi inactif (sudo a2enmod proxy_fcgi setenvif rewrite headers)"
+}
+
+prerequis_db() {
+  command -v mariadb >/dev/null || die "client MariaDB introuvable"
+  [[ -f "$HOME/.my.cnf" ]] || die "fichier ~/.my.cnf manquant (identifiants MariaDB de dev, voir la doc)"
+  mariadb -e 'SELECT 1' >/dev/null 2>&1 || die "connexion MariaDB impossible avec ~/.my.cnf"
+}
+
+# Crée ou met à jour le site Apache du projet. Restaure l'ancien en cas d'erreur.
+do_web() {
+  local nom="$1" dir="$PROJETS_DIR/$1" root="${2:-}" aliases="${3:-}" docroot site tmp sortie ws_port
+  [[ -d "$dir" ]] || die "projet '$nom' introuvable ($dir)"
+
+  [[ -n "$root" ]] || root=$(conf_get "$nom" WEB_ROOT)
+  if [[ -z "$root" ]]; then
+    if [[ -f "$dir/artisan" || -d "$dir/public" ]]; then root="public"; else root="."; fi
+  fi
+  valider_root "$root"
+  if [[ "$root" == "." ]]; then docroot="$dir"; else docroot="$dir/$root"; fi
+  if [[ ! -d "$docroot" ]]; then mkdir -p "$docroot"; info "Dossier web créé : $docroot"; fi
+
+  if [[ "$aliases" == "-" ]]; then aliases=""
+  elif [[ -z "$aliases" ]]; then aliases=$(conf_get "$nom" WEB_ALIASES); fi
+  ws_port=$(conf_get "$nom" WEB_WS_PROXY)
+  if [[ -n "$ws_port" ]]; then
+    valider_port "$ws_port"
+    apache2ctl -M 2>/dev/null | grep -q proxy_http \
+      || die "module Apache proxy_http inactif (sudo a2enmod proxy_http proxy_wstunnel)"
+  fi
+  site=$(site_fichier "$nom")
+  tmp=$(mktemp)
+  {
+    echo "# Généré par 'projet web $nom' : ne pas modifier à la main (relance la commande)"
+    echo "<VirtualHost *:80>"
+    echo "    ServerName $nom.$WEB_DOMAIN"
+    [[ -z "$aliases" ]] || echo "    ServerAlias ${aliases//,/ }"
+    echo "    DocumentRoot $docroot"
+    echo ""
+    echo "    <Directory $docroot>"
+    echo "        Options -Indexes +FollowSymLinks"
+    echo "        AllowOverride All"
+    echo "        Require all granted"
+    echo "    </Directory>"
+    echo ""
+    echo "    <FilesMatch \"\\.php\$\">"
+    echo "        SetHandler \"proxy:unix:$PHP_SOCK|fcgi://localhost\""
+    echo "    </FilesMatch>"
+    echo ""
+    if [[ -n "$ws_port" ]]; then
+      echo "    # WebSocket Laravel Reverb (WEB_WS_PROXY) : /app/ -> serveur Reverb local"
+      echo "    ProxyPreserveHost On"
+      echo "    ProxyPass \"/app/\" \"http://127.0.0.1:$ws_port/app/\" upgrade=websocket"
+      echo "    ProxyPassReverse \"/app/\" \"http://127.0.0.1:$ws_port/app/\""
+      echo ""
+    fi
+    echo "    ErrorLog \${APACHE_LOG_DIR}/$nom-error.log"
+    echo "    CustomLog \${APACHE_LOG_DIR}/$nom-access.log combined"
+    echo "</VirtualHost>"
+  } > "$tmp"
+
+  if [[ -f "$site" ]] && cmp -s "$tmp" "$site" && site_actif "$nom"; then
+    rm -f "$tmp"; info "Site Apache déjà à jour"
+  else
+    local etait_actif=0; site_actif "$nom" && etait_actif=1
+    [[ -f "$site" ]] && sudo cp -p "$site" "$site.bak"
+    sudo install -m 644 "$tmp" "$site"; rm -f "$tmp"
+    sudo a2ensite -q "$(site_nom "$nom")" >/dev/null
+    if ! sortie=$(sudo apache2ctl configtest 2>&1); then
+      # Retour à l'état précédent
+      if [[ -f "$site.bak" ]]; then
+        sudo mv "$site.bak" "$site"
+        (( etait_actif )) || sudo a2dissite -q "$(site_nom "$nom")" >/dev/null || true
+      else
+        sudo a2dissite -q "$(site_nom "$nom")" >/dev/null || true
+        sudo rm -f "$site"
+      fi
+      rouge "$sortie"
+      die "configuration Apache invalide, état précédent restauré"
+    fi
+    sudo rm -f "$site.bak"
+    sudo systemctl reload apache2
+    info "Site Apache actif ($site)"
+  fi
+
+  conf_set "$nom" WEB_ROOT "$root"
+  conf_set "$nom" WEB_ALIASES "$aliases"
+  conf_set "$nom" WEB on
+  vert "Web : http://$nom.$WEB_DOMAIN  ->  $docroot"
+  [[ -z "$aliases" ]] || info "Alias : ${aliases//,/ }"
+}
+
+cmd_web() {
+  local nom="" root="" aliases=() a ws=""
+  while (( $# )); do
+    case "$1" in
+      --root)     root="${2:-}"; shift 2 ;;
+      --alias)    aliases+=("${2:-}"); shift 2 ;;
+      --ws-proxy) ws="${2:-}"; shift 2 ;;
+      -*)         die "option inconnue : $1" ;;
+      *)          [[ -z "$nom" ]] || die "un seul nom de projet attendu"; nom="$1"; shift ;;
+    esac
+  done
+  valider_nom "$nom"
+  [[ -z "$root" ]] || valider_root "$root"
+  for a in "${aliases[@]}"; do valider_domaine "$a"; done
+  [[ -z "$ws" || "$ws" == "-" ]] || valider_port "$ws"
+  prerequis; prerequis_web; verrou
+  # --ws-proxy <port> : active le relais WebSocket ; --ws-proxy - : le retire
+  if [[ "$ws" == "-" ]]; then conf_set "$nom" WEB_WS_PROXY ""
+  elif [[ -n "$ws" ]]; then conf_set "$nom" WEB_WS_PROXY "$ws"; fi
+  do_web "$nom" "$root" "$(IFS=,; echo "${aliases[*]}")"
+}
+
+do_web_off() {
+  local nom="$1"
+  if site_actif "$nom"; then
+    sudo a2dissite -q "$(site_nom "$nom")" >/dev/null
+    sudo systemctl reload apache2
+    info "Site Apache de '$nom' désactivé"
+  fi
+  [[ ! -f "$(conf_file "$nom")" ]] || conf_set "$nom" WEB off
+}
+
+cmd_web_off() { valider_nom "${1:-}"; prerequis; verrou; do_web_off "$1"; }
+
+do_db() {
+  local nom="$1" base="${1//-/_}"
+  if mariadb -N -e "SHOW DATABASES LIKE '$base'" | grep -qx "$base"; then
+    info "Base MariaDB '$base' déjà existante"
+  else
+    mariadb -e "CREATE DATABASE \`$base\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+    info "Base MariaDB '$base' créée"
+  fi
+  conf_set "$nom" DB "$base"
+  vert "Base : $base (utilisateur MariaDB 'dev', mot de passe dans ~/.my.cnf)"
+}
+
+cmd_db() {
+  valider_nom "${1:-}"
+  [[ -d "$PROJETS_DIR/$1" ]] || die "projet '$1' introuvable"
+  prerequis_db; verrou; do_db "$1"
+}
+
+# --------------------------------------------------------------- cloudflare --
+# Réglages dans ~/.config/cloudflare/env :
+#   CF_API_TOKEN, CF_ZONE, CF_SUFFIX (ex. -dev), CF_POLICY (règle Access réutilisable),
+#   CF_TUNNEL_NAME (défaut vm-dev)
+
+# Appel API : affiche le JSON si succès, sinon message d'erreur et code 1.
+# Le token passe par un fichier de config curl (invisible dans la liste des processus).
+cf_api() {
+  local method="$1" path="$2" data="${3:-}" rep
+  local args=(-sS -X "$method" --max-time 30 -H "Content-Type: application/json")
+  [[ -z "$data" ]] || args+=(--data "$data")
+  # La substitution <(...) doit rester sur la ligne de curl (sinon le descripteur est déjà fermé)
+  if ! rep=$(curl "${args[@]}" -K <(printf 'header = "Authorization: Bearer %s"\n' "$CF_API_TOKEN") "$CF_API$path"); then
+    rouge "Cloudflare injoignable ($method $path)"; return 1
+  fi
+  if [[ "$(jq -r '.success' <<<"$rep" 2>/dev/null)" != "true" ]]; then
+    rouge "Erreur API Cloudflare ($method $path) : $(jq -c '.errors' <<<"$rep" 2>/dev/null || printf '%s' "$rep")"
+    return 1
+  fi
+  printf '%s' "$rep"
+}
+
+cf_init() {
+  [[ -f "$CF_ENV" ]] || die "réglages Cloudflare absents : $CF_ENV"
+  # shellcheck disable=SC1090
+  source "$CF_ENV"
+  [[ -n "${CF_API_TOKEN:-}" && -n "${CF_ZONE:-}" ]] || die "CF_API_TOKEN et CF_ZONE sont requis dans $CF_ENV"
+  CF_SUFFIX="${CF_SUFFIX-}"
+  CF_POLICY="${CF_POLICY:-dev-acces}"
+  CF_TUNNEL_NAME="${CF_TUNNEL_NAME:-vm-dev}"
+  command -v jq >/dev/null          || die "jq n'est pas installé (sudo apt install -y jq)"
+  command -v cloudflared >/dev/null || die "cloudflared n'est pas installé"
+  local rep
+  rep=$(cf_api GET "/zones?name=$CF_ZONE") || die "lecture de la zone $CF_ZONE impossible"
+  CF_ZONE_ID=$(jq -r '.result[0].id // empty' <<<"$rep")
+  CF_ACCOUNT_ID=$(jq -r '.result[0].account.id // empty' <<<"$rep")
+  [[ -n "$CF_ZONE_ID" && -n "$CF_ACCOUNT_ID" ]] || die "zone $CF_ZONE introuvable avec ce token"
+  CF_TUNNEL_ID=""
+}
+
+cf_hostname() { printf '%s%s.%s' "$1" "$CF_SUFFIX" "$CF_ZONE"; }
+
+# Retrouve le tunnel (sans le créer)
+cf_tunnel_find() {
+  local rep
+  rep=$(cf_api GET "/accounts/$CF_ACCOUNT_ID/cfd_tunnel?name=$CF_TUNNEL_NAME&is_deleted=false") \
+    || die "lecture des tunnels impossible"
+  CF_TUNNEL_ID=$(jq -r '.result[0].id // empty' <<<"$rep")
+}
+
+# Crée le tunnel si besoin et s'assure que le service cloudflared tourne
+cf_tunnel_ensure() {
+  local rep tok
+  cf_tunnel_find
+  if [[ -z "$CF_TUNNEL_ID" ]]; then
+    info "Création du tunnel '$CF_TUNNEL_NAME'"
+    rep=$(cf_api POST "/accounts/$CF_ACCOUNT_ID/cfd_tunnel" \
+      "$(jq -nc --arg n "$CF_TUNNEL_NAME" '{name:$n, config_src:"cloudflare"}')") \
+      || die "création du tunnel impossible"
+    CF_TUNNEL_ID=$(jq -r '.result.id' <<<"$rep")
+  fi
+  if ! systemctl is-active --quiet cloudflared; then
+    info "Installation du service cloudflared"
+    rep=$(cf_api GET "/accounts/$CF_ACCOUNT_ID/cfd_tunnel/$CF_TUNNEL_ID/token") \
+      || die "récupération du jeton du tunnel impossible"
+    tok=$(jq -r '.result' <<<"$rep")
+    if [[ -f /etc/systemd/system/cloudflared.service ]]; then
+      sudo cloudflared service uninstall >/dev/null 2>&1 || true
+    fi
+    sudo cloudflared service install "$tok" >/dev/null 2>&1 || die "installation du service cloudflared impossible"
+    sleep 5
+    systemctl is-active --quiet cloudflared \
+      || die "le service cloudflared ne démarre pas (journalctl -u cloudflared -n 30)"
+    vert "Tunnel '$CF_TUNNEL_NAME' connecté"
+  fi
+}
+
+# Ajoute (add) ou retire (del) la route d'un nom d'hôte, en gardant les autres
+cf_ingress() {
+  local action="$1" host="$2" rep conf
+  rep=$(cf_api GET "/accounts/$CF_ACCOUNT_ID/cfd_tunnel/$CF_TUNNEL_ID/configurations") \
+    || die "lecture de la configuration du tunnel impossible"
+  conf=$(jq -c --arg h "$host" --arg a "$action" '
+    (.result.config // {}) as $c
+    | $c + {ingress:
+        ( [ ($c.ingress // [])[] | select(.hostname != null and .hostname != $h) ]
+          + (if $a == "add"
+             then [{hostname:$h, service:"http://localhost:80", originRequest:{httpHostHeader:$h}}]
+             else [] end)
+          + [{service:"http_status:404"}] )}' <<<"$rep")
+  cf_api PUT "/accounts/$CF_ACCOUNT_ID/cfd_tunnel/$CF_TUNNEL_ID/configurations" \
+    "$(jq -c '{config:.}' <<<"$conf")" >/dev/null || die "mise à jour des routes du tunnel impossible"
+}
+
+cf_dns_add() {
+  local nom="$1" host="$2" cible="$CF_TUNNEL_ID.cfargotunnel.com" rep type content
+  rep=$(cf_api GET "/zones/$CF_ZONE_ID/dns_records?name=$host") || die "lecture DNS impossible"
+  if (( $(jq '.result | length' <<<"$rep") > 0 )); then
+    type=$(jq -r '.result[0].type' <<<"$rep"); content=$(jq -r '.result[0].content' <<<"$rep")
+    if [[ "$type" == "CNAME" && "$content" == "$cible" ]]; then info "DNS déjà en place"; return 0; fi
+    die "un enregistrement $type existe déjà pour $host ($content) : je n'y touche pas"
+  fi
+  cf_api POST "/zones/$CF_ZONE_ID/dns_records" \
+    "$(jq -nc --arg n "$host" --arg c "$cible" --arg cm "projet $nom - tunnel $CF_TUNNEL_NAME" \
+       '{type:"CNAME", name:$n, content:$c, proxied:true, comment:$cm}')" >/dev/null \
+    || die "création de l'enregistrement DNS impossible"
+  info "DNS créé : $host"
+}
+
+# Vérifie avant toute modification qu'aucun enregistrement étranger n'occupe le nom
+cf_dns_check() {
+  local host="$1" rep type content
+  rep=$(cf_api GET "/zones/$CF_ZONE_ID/dns_records?name=$host") || die "lecture DNS impossible"
+  (( $(jq '.result | length' <<<"$rep") > 0 )) || return 0
+  type=$(jq -r '.result[0].type' <<<"$rep"); content=$(jq -r '.result[0].content' <<<"$rep")
+  [[ "$type" == "CNAME" && "$content" == *.cfargotunnel.com ]] \
+    || die "un enregistrement $type existe déjà pour $host ($content) : rien n'a été modifié"
+}
+
+cf_dns_del() {
+  local host="$1" rep id type content
+  rep=$(cf_api GET "/zones/$CF_ZONE_ID/dns_records?name=$host") || die "lecture DNS impossible"
+  (( $(jq '.result | length' <<<"$rep") > 0 )) || { info "Pas d'enregistrement DNS pour $host"; return 0; }
+  id=$(jq -r '.result[0].id' <<<"$rep"); type=$(jq -r '.result[0].type' <<<"$rep")
+  content=$(jq -r '.result[0].content' <<<"$rep")
+  if [[ "$type" != "CNAME" || "$content" != *.cfargotunnel.com ]]; then
+    rouge "Enregistrement $type $host -> $content non créé par le tunnel : laissé en place"; return 0
+  fi
+  cf_api DELETE "/zones/$CF_ZONE_ID/dns_records/$id" >/dev/null || die "suppression DNS impossible"
+  info "DNS supprimé : $host"
+}
+
+cf_access_app_id() {
+  local host="$1" rep
+  rep=$(cf_api GET "/accounts/$CF_ACCOUNT_ID/access/apps?domain=$host") || die "lecture des apps Access impossible"
+  jq -r --arg h "$host" '[.result[] | select(.domain == $h)][0].id // empty' <<<"$rep"
+}
+
+cf_access_add() {
+  local nom="$1" host="$2" rep pid
+  if [[ -n "$(cf_access_app_id "$host")" ]]; then info "App Access déjà en place"; return 0; fi
+  rep=$(cf_api GET "/accounts/$CF_ACCOUNT_ID/access/policies") || die "lecture des règles Access impossible"
+  pid=$(jq -r --arg n "$CF_POLICY" '[.result[] | select(.name == $n)][0].id // empty' <<<"$rep")
+  [[ -n "$pid" ]] || die "règle d'accès '$CF_POLICY' introuvable dans Zero Trust (Access > Policies)"
+  cf_api POST "/accounts/$CF_ACCOUNT_ID/access/apps" \
+    "$(jq -nc --arg n "dev - $nom" --arg h "$host" --arg p "$pid" \
+       '{name:$n, domain:$h, type:"self_hosted", session_duration:"24h",
+         app_launcher_visible:false, policies:[{id:$p, precedence:1}]}')" >/dev/null \
+    || die "création de l'app Access impossible"
+  info "App Access créée (règle '$CF_POLICY')"
+}
+
+cf_access_del() {
+  local host="$1" id
+  id=$(cf_access_app_id "$host")
+  [[ -n "$id" ]] || { info "Pas d'app Access pour $host"; return 0; }
+  cf_api DELETE "/accounts/$CF_ACCOUNT_ID/access/apps/$id" >/dev/null || die "suppression de l'app Access impossible"
+  info "App Access supprimée"
+}
+
+cmd_tunnel() {
+  valider_nom "${1:-}"
+  local nom="$1" host al
+  [[ -d "$PROJETS_DIR/$nom" ]] || die "projet '$nom' introuvable"
+  prerequis; prerequis_web; cf_init; verrou
+  host=$(cf_hostname "$nom")
+  valider_domaine "$host"
+  cf_dns_check "$host"
+
+  # 1. Apache répond au nom public
+  al=$(conf_get "$nom" WEB_ALIASES)
+  [[ ",$al," == *",$host,"* ]] || al="${al:+$al,}$host"
+  do_web "$nom" "" "$al"
+  # 2. Protection Access AVANT toute exposition
+  cf_access_add "$nom" "$host"
+  # 3. Tunnel et route
+  cf_tunnel_ensure
+  cf_ingress add "$host"
+  info "Route du tunnel : $host -> Apache"
+  # 4. DNS en dernier : le site devient joignable, déjà protégé
+  cf_dns_add "$nom" "$host"
+
+  conf_set "$nom" TUNNEL "$host"
+  vert "Publié : https://$host  (accès limité par la règle '$CF_POLICY', propagation : 1 à 2 min)"
+}
+
+# Retire la publication. Ordre inverse : DNS, route, puis protection en dernier.
+do_tunnel_off() {
+  local nom="$1" host al
+  host=$(conf_get "$nom" TUNNEL); [[ -n "$host" ]] || host=$(cf_hostname "$nom")
+  cf_tunnel_find
+  if [[ -n "$CF_TUNNEL_ID" ]]; then
+    cf_dns_del "$host"
+    cf_ingress del "$host"
+    info "Route du tunnel retirée"
+  fi
+  cf_access_del "$host"
+  al=$(conf_get "$nom" WEB_ALIASES)
+  if [[ ",$al," == *",$host,"* ]]; then
+    al=$(tr ',' '\n' <<<"$al" | { grep -vxF "$host" || true; } | paste -sd, -)
+    if [[ "$(conf_get "$nom" WEB)" == "on" ]]; then do_web "$nom" "" "${al:--}" >/dev/null
+    else conf_set "$nom" WEB_ALIASES "$al"; fi
+  fi
+  conf_set "$nom" TUNNEL ""
+  vert "Publication de '$nom' retirée ($host)"
+}
+
+cmd_tunnel_off() {
+  valider_nom "${1:-}"
+  prerequis; cf_init; verrou
+  do_tunnel_off "$1"
+}
+
+# --------------------------------------------------------------------- info --
+# Conçu pour le hook SessionStart de Claude Code : rapide, sans sudo, sans réseau,
+# et ne fait jamais échouer le démarrage d'une session.
+cmd_info() {
+  local nom="${1:-}" rel dir root web al pub base
+  if [[ -z "$nom" ]]; then
+    case "$PWD/" in
+      "$PROJETS_DIR"/*/) rel="${PWD#"$PROJETS_DIR"/}"; nom="${rel%%/*}" ;;
+      *) return 0 ;;
+    esac
+  fi
+  [[ "$nom" =~ ^[a-z0-9][a-z0-9-]{0,39}$ && -d "$PROJETS_DIR/$nom" ]] || return 0
+  dir="$PROJETS_DIR/$nom"
+
+  if est_protege "$nom"; then
+    echo "[VM de dev] Session de management ($dir). Projets actuels :"
+    cmd_list 2>/dev/null || true
+    return 0
+  fi
+
+  root=$(conf_get "$nom" WEB_ROOT); web=$(conf_get "$nom" WEB)
+  al=$(conf_get "$nom" WEB_ALIASES); pub=$(conf_get "$nom" TUNNEL); base=$(conf_get "$nom" DB)
+
+  echo "[VM de dev] Projet '$nom'"
+  echo "Dossier : $dir"
+  if [[ "$web" == "on" ]] && site_actif "$nom"; then
+    echo "Local   : http://$nom.$WEB_DOMAIN  (racine web : ${root:-.}, Apache + PHP-FPM)"
+    echo "          test depuis la VM : curl -s -H 'Host: $nom.$WEB_DOMAIN' http://localhost/"
+  else
+    echo "Local   : aucun site Apache (la session mgmt peut le créer avec 'projet web $nom')"
+  fi
+  if [[ -n "$pub" ]]; then
+    echo "Public  : https://$pub  (protégé par Cloudflare Access : connexion requise, curl reçoit une redirection)"
+  else
+    echo "Public  : non publié"
+  fi
+  if [[ -n "$base" ]]; then
+    echo "Base    : $base  (MariaDB sur localhost, utilisateur et mot de passe dans ~/.my.cnf, à ne jamais afficher ni commiter)"
+  else
+    echo "Base    : aucune"
+  fi
+  [[ -z "$al" ]] || echo "Alias Apache : ${al//,/ }"
+  return 0
+}
+
+# --------------------------------------------------------- autres commandes --
+cmd_list() {
+  printf '%-16s %-9s %-9s %-9s %-26s %-14s %s\n' PROJET SERVICE DEMARRAGE MODE WEB BASE PUBLIC
+  local d nom mode web base pub
+  shopt -s nullglob
+  for d in "$PROJETS_DIR"/*/; do
+    nom=$(basename "$d")
+    mode=$(conf_get "$nom" SPAWN_MODE)
+    if site_actif "$nom"; then web="$nom.$WEB_DOMAIN"; else web="-"; fi
+    base=$(conf_get "$nom" DB)
+    pub=$(conf_get "$nom" TUNNEL)
+    printf '%-16s %-9s %-9s %-9s %-26s %-14s %s\n' "$nom" "$(etat "$nom")" "$(activation "$nom")" \
+      "${mode:--}" "$web" "${base:--}" "${pub:+https://$pub}"
+  done
+}
+
+cmd_status() {
+  valider_nom "${1:-}"
+  systemctl status "$(service "$1")" --no-pager -n 5 || true
+  echo; echo "--- Fenêtre Remote Control ---"
+  pane "$1" 40 | grep -v '^[[:space:]]*$' | tail -15
+}
+
+cmd_logs()   { valider_nom "${1:-}"; pane "$1" 500 | grep -v '^[[:space:]]*$'; }
+
+cmd_attach() {
+  valider_nom "${1:-}"
+  echo "Pour te détacher sans rien arrêter : Ctrl+B puis D"
+  sleep 1
+  exec tmux -L "$1" attach -t "$1"
+}
+
+cmd_restart() {
+  valider_nom "${1:-}"; prerequis; verrou
+  sudo systemctl restart "$(service "$1")"
+  attendre_demarrage "$1"
+}
+
+garde_protege() {
+  local nom="$1" force="${2:-}"
+  if est_protege "$nom" && [[ "$force" != "--force" ]]; then
+    die "'$nom' est protégé (c'est peut-être la session qui exécute cette commande). Ajoute --force si tu es sûr."
+  fi
+}
+
+cmd_stop() {
+  valider_nom "${1:-}"; garde_protege "$1" "${2:-}"; prerequis; verrou
+  sudo systemctl stop "$(service "$1")"
+  vert "Projet '$1' arrêté (il redémarrera au prochain boot ; 'projet remove' pour le désactiver)"
+}
+
+cmd_remove() {
+  valider_nom "${1:-}"; garde_protege "$1" "${2:-}"; prerequis
+  # Publication Cloudflare retirée d'abord (s'arrête en cas d'échec, rien n'est encore modifié)
+  if [[ -n "$(conf_get "$1" TUNNEL)" ]]; then cf_init; verrou; do_tunnel_off "$1"; else verrou; fi
+  sudo systemctl disable --now "$(service "$1")" 2>/dev/null || true
+  local base; base=$(conf_get "$1" DB)
+  if [[ -f "$(site_fichier "$1")" ]]; then
+    do_web_off "$1"
+    sudo rm -f "$(site_fichier "$1")"
+  fi
+  rm -f "$(conf_file "$1")"
+  vert "Projet '$1' : service et site Apache arrêtés et désactivés."
+  info "Conservés : le dossier $PROJETS_DIR/$1${base:+ et la base MariaDB '$base'} (à supprimer à la main si besoin)."
+}
+
+# -------------------------------------------------------------------- main --
+cmd="${1:-}"; shift || true
+case "$cmd" in
+  new)     cmd_new "$@" ;;
+  list|ls) cmd_list ;;
+  status)  cmd_status "$@" ;;
+  logs)    cmd_logs "$@" ;;
+  attach)  cmd_attach "$@" ;;
+  restart) cmd_restart "$@" ;;
+  stop)    cmd_stop "$@" ;;
+  remove)  cmd_remove "$@" ;;
+  web)     cmd_web "$@" ;;
+  web-off) cmd_web_off "$@" ;;
+  db)      cmd_db "$@" ;;
+  tunnel)  cmd_tunnel "$@" ;;
+  info)    cmd_info "$@" || true ;;
+  tunnel-off) cmd_tunnel_off "$@" ;;
+  setup)   verrou; cmd_setup ;;
+  -h|--help|help|"") usage 0 ;;
+  *) rouge "commande inconnue : $cmd"; usage 1 ;;
+esac
