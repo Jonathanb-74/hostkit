@@ -1,0 +1,46 @@
+# Configuration de hostkit : modèle de /etc/hostkit/hostkit.conf
+#
+# install.sh crée ce fichier à partir du modèle, et ne l'écrase jamais ensuite.
+# Syntaxe bash : CLE="valeur", sans espace autour du signe égal.
+# AUCUN SECRET ICI : ce fichier est lisible par tous. Les secrets et leur
+# emplacement sont décrits dans le README.
+
+# --- Profil -------------------------------------------------------------------
+# dev  : les sites tournent sous l'utilisateur administrateur (pool PHP commun).
+# prod : un utilisateur isolé par projet. Disponible à l'étape 2 ; refusé d'ici là.
+PROFIL="dev"
+
+# --- Utilisateur et dossiers --------------------------------------------------
+# Administrateur : fait tourner les sessions Claude, dont celle de management.
+# Il garde sudo sans mot de passe (mises à jour, redémarrage du serveur).
+ADMIN_USER="dev"
+# Dossier des projets. Vide = <dossier personnel de l'administrateur>/projets
+PROJETS_DIR=""
+# Projets que stop / remove refusent sans --force (séparés par des espaces)
+PROTEGES="mgmt"
+
+# --- Web ----------------------------------------------------------------------
+# Sites locaux en <projet>.<WEB_DOMAIN>
+WEB_DOMAIN="dev.local"
+PHP_VERSION="8.5"
+# Socket du pool PHP-FPM. Vide = /run/php/php<PHP_VERSION>-fpm-<ADMIN_USER>.sock
+PHP_SOCK=""
+
+# --- Cloudflare (publication, facultatif) -------------------------------------
+# Nom public : <projet><CF_SUFFIX>.<CF_ZONE>, par exemple blog-dev.example.net
+CF_ZONE="example.net"
+CF_SUFFIX="-dev"
+# Règle Access réutilisable, à créer dans Zero Trust (Access > Policies)
+CF_POLICY="dev-acces"
+CF_TUNNEL_NAME="vm-dev"
+# Préfixe du nom des applications Access
+CF_APP_PREFIX="dev - "
+
+# --- Exemple pour un serveur de production (étape 2) --------------------------
+# PROFIL="prod"
+# ADMIN_USER="admin"
+# WEB_DOMAIN="srv1.example.net"
+# CF_SUFFIX=""
+# CF_POLICY="prod-acces"
+# CF_TUNNEL_NAME="srv-prod-1"
+# CF_APP_PREFIX="prod - "

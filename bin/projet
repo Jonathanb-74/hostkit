@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Alias de compatibilité : 'projet' est devenu 'hostkit'.
+exec "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/hostkit" "$@"

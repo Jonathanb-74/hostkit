@@ -1,0 +1,21 @@
+# Installé par hostkit : ne pas modifier à la main (relance 'hostkit setup')
+[Unit]
+Description=Claude Code Remote Control - %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=forking
+User=@@UTILISATEUR@@
+Environment=HOME=@@HOME@@
+Environment=TERM=xterm-256color
+Environment=PATH=@@HOME@@/.local/bin:@@HOME@@/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+WorkingDirectory=@@PROJETS_DIR@@/%i
+ExecStartPre=-/usr/bin/tmux -L %i kill-server
+ExecStart=/usr/bin/tmux -L %i new-session -d -s %i -x 200 -y 50 @@BOUCLE@@ %i
+ExecStop=/usr/bin/tmux -L %i kill-server
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
