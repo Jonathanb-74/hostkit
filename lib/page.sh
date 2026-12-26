@@ -17,6 +17,13 @@ PAGE_NOM="etat"
 
 page_active() { [[ -e "/etc/apache2/sites-enabled/$PAGE_SITE.conf" ]]; }
 
+# Adresse publique de la page, ou rien
+page_lien() {
+  local public
+  public=$(conf_get "$PAGE_CONF" TUNNEL)
+  if [[ -n "$public" ]] && page_active; then echo "https://$public"; fi
+}
+
 # Ligne affichée sous 'hostkit list' ; rien si la page n'est pas installée
 page_adresse() {
   local public

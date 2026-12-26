@@ -22,6 +22,7 @@ Elle tourne sous l'administrateur `@@ADMIN_USER@@`, qui a sudo sans mot de passe
 - `hostkit sauvegarde <nom>` : sauvegarde immédiate de la base et des fichiers déclarés
 - `hostkit restaurer <nom>` : liste les sauvegardes. Ne restaure (`hostkit restaurer <nom> <sauvegarde> --oui`)
   que si je le demande explicitement, après m'avoir dit ce qui sera remplacé.
+- `hostkit alertes` : réglages des alertes par mail
 - `hostkit destination` : copies des sauvegardes hors du serveur, et dernier envoi de chaque site.
   `hostkit destination site <nom> <destination>...` choisit où copier un site.
 - `hostkit tunnel <nom> [--domaine <nom complet>]` / `hostkit tunnel-off <nom>` : publier / retirer.
@@ -34,7 +35,7 @@ Elle tourne sous l'administrateur `@@ADMIN_USER@@`, qui a sudo sans mot de passe
 - N'exécute jamais git, composer, npm ou artisan directement dans un site, surtout pas avec sudo : les
   fichiers changeraient de propriétaire.
 - Ne lis et n'affiche jamais un `.env`, un `.my.cnf`, une clé SSH ou une sauvegarde de base, ni le contenu
-  de `/etc/hostkit/destinations/` : je le consulte moi-même en SSH.
+  de `/etc/hostkit/destinations/` ou de `/etc/hostkit/alertes.conf` : je le consulte moi-même en SSH.
 - Demande confirmation avant toute action qui modifie un site, le publie ou le retire.
 - Ne supprime jamais un compte de site, un dossier de @@WWW_DIR@@, une base ou une sauvegarde.
 - N'écris pas à la main dans les fichiers Apache, PHP-FPM ou supervisor créés par `hostkit`.

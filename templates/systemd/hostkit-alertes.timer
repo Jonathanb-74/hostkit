@@ -1,0 +1,9 @@
+# Installé par hostkit
+[Unit]
+Description=Contrôle du serveur, toutes les 10 minutes (hostkit)
+
+[Timer]
+OnCalendar=*:3/10
+
+[Install]
+WantedBy=timers.target

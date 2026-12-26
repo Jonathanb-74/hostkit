@@ -1,0 +1,12 @@
+# Installé par hostkit
+[Unit]
+Description=Contrôle du serveur et alertes par mail (hostkit)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=@@UTILISATEUR@@
+ExecStart=/opt/hostkit/bin/hostkit alertes verifier
+TimeoutStartSec=300
+Nice=10
