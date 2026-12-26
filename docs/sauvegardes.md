@@ -174,6 +174,8 @@ Sur un serveur de développement, recrée le projet avec `hostkit new`, puis ré
 
 - Le serveur peut effacer ses propres copies, donc un pirate qui le contrôle aussi. Active en plus les
   instantanés du NAS, ou la conservation des versions du stockage S3.
+- N'utilise pas les copies d'un serveur de production sur un serveur de développement : vraies données, vrais
+  mails en attente, et clé de chiffrement de la production au mauvais endroit. hostkit avertit, sans bloquer.
 - `hostkit destination retirer nas` n'efface pas les copies déjà envoyées.
 - Essaie une reconstruction de temps en temps sur une machine de test, en répondant que l'ancien serveur n'est
   pas arrêté : c'est la seule vraie vérification.

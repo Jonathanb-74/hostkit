@@ -52,7 +52,7 @@ mkdir -p "$T/tampon"
 
 DATE=20270115-023412
 mkdir -p "$SAUVEGARDES_BASES/b" "$SAUVEGARDES_FICHIERS/b/$DATE/photos"
-echo "INSERT 1;" | gzip > "$SAUVEGARDES_BASES/b/$DATE.sql.gz"; echo "A=1" > "$SAUVEGARDES_BASES/b/$DATE.env"; echo "GIT=x" > "$SAUVEGARDES_BASES/b/$DATE.fiche"
+echo "INSERT 1;" | gzip > "$SAUVEGARDES_BASES/b/$DATE.sql.gz"; echo "A=1" > "$SAUVEGARDES_BASES/b/$DATE.env"; echo "PROFIL=prod" > "$SAUVEGARDES_BASES/b/$DATE.fiche"
 echo image > "$SAUVEGARDES_FICHIERS/b/$DATE/photos/1.jpg"
 
 egal "destination jamais préparée : échec signalé" "$(envoyer b 2>&1 >/dev/null | grep -c 'jamais préparée' || true)" 2
@@ -64,10 +64,11 @@ egal "autre clé refusée" "$( (DEST_CLE="$T/autre"; dest_tester nas) 2>&1 | gre
 egal "copie listée à la bonne date" "$(dest_recuperer s3 b | awk '/^[0-9]/ {print $3}')" "$DATE"
 egal "copie déjà présente : rien à télécharger" "$(dest_recuperer s3 b "$DATE" </dev/null | grep -c 'déjà sur le serveur' || true)" 1
 mv "$SAUVEGARDES_BASES" "$T/avant-bases"; mv "$SAUVEGARDES_FICHIERS" "$T/avant-fichiers"
-dest_recuperer s3 b "$DATE" >/dev/null || true
+avis=$(PROFIL=dev dest_recuperer s3 b "$DATE" 2>&1 >/dev/null) || true
+egal "dev : copie de production signalée" "$(grep -c 'vraies données de production' <<< "$avis")" 1
 egal "base récupérée" "$(zcat "$SAUVEGARDES_BASES/b/$DATE.sql.gz")" "INSERT 1;"
 egal ".env récupéré" "$(cat "$SAUVEGARDES_BASES/b/$DATE.env")" "A=1"
-egal "fiche récupérée" "$(cat "$SAUVEGARDES_BASES/b/$DATE.fiche")" "GIT=x"
+egal "fiche récupérée" "$(cat "$SAUVEGARDES_BASES/b/$DATE.fiche")" "PROFIL=prod"
 egal "fichiers récupérés" "$(diff -r "$T/avant-fichiers" "$SAUVEGARDES_FICHIERS" && echo oui)" oui
 
 # Un ancien serveur, avec une autre clé, dans la même destination
@@ -79,6 +80,8 @@ recup() { (dest_recuperer nas "$@") </dev/null 2>&1 || true; }
 egal "serveurs proposés" "$(recup | grep -c -e '^  ancien$' -e '(nom de ce serveur)')" 2
 egal "projet absent d'ici : autres serveurs proposés" "$(recup perdu | grep -c '^  ancien$')" 1
 egal "clé demandée" "$(recup perdu --serveur ancien | grep -c 'il faut la clé')" 1
+egal "dev : avertissement avant la clé" "$(PROFIL=dev recup perdu --serveur ancien | grep -c 'serveur de développement')" 1
+egal "prod : pas d'avertissement" "$(PROFIL=prod recup perdu --serveur ancien | grep -c 'serveur de développement' || true)" 0
 echo fausse > "$DEST_DIR/cle-ancien"
 egal "mauvaise clé refusée" "$(recup perdu --serveur ancien | grep -c "n'ouvre pas")" 1
 egal "mauvaise clé non gardée" "$([[ -e "$DEST_DIR/cle-ancien" ]] || echo non)" non

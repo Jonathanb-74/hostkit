@@ -382,6 +382,10 @@ ouvrir_serveur() {
   local d="$1" serveur="$2" cle code
   RESTIC_DEPOT=$(dest_lire "$d" DEPOT); RESTIC_DEPOT="${RESTIC_DEPOT%/*}/$serveur"
   RESTIC_CLE="$DEST_DIR/cle-$serveur"
+  if [[ "${PROFIL:-}" == "dev" ]]; then
+    rouge "Attention : ce serveur est un serveur de développement. Si '$serveur' est en production, arrête-toi ici :"
+    rouge "sa clé de chiffrement resterait sur ce serveur et ouvrirait toutes ses copies, mots de passe compris."
+  fi
   for _ in 1 2 3; do
     if ! sudo test -s "$RESTIC_CLE"; then
       [[ -t 0 ]] || die "il faut la clé de chiffrement de '$serveur'. Lance cette commande toi-même en SSH : elle te sera demandée."
@@ -480,6 +484,10 @@ telecharger_copie() {
     bash "$temp" "$SAUVEGARDES_BASES/$nom/$date" "$SAUVEGARDES_FICHIERS/$nom/$date" || die "rangement de la copie impossible"
   sudo rm -rf "$temp"
   vert "Copie du $(date_lisible "$date") récupérée"
+  if [[ "${PROFIL:-}" == "dev" ]] && sudo grep -qx 'PROFIL=prod' "$SAUVEGARDES_BASES/$nom/$date.fiche" 2>/dev/null; then
+    rouge "Attention : cette copie contient de vraies données de production (clients, tâches et mails en attente)."
+    rouge "Elle ne devrait pas être utilisée sur un serveur de développement."
+  fi
 }
 
 # Rapatrie une copie parmi les sauvegardes locales ; 'hostkit restaurer' fait le reste.
