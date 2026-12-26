@@ -94,6 +94,8 @@ Puis vérifie : `hostkit destination tester cloud`.
 
 ## 2. Mettre la clé de chiffrement à l'abri
 
+Ce n'est pas la clé SSH déposée sur le NAS : celle-ci est secrète et sert à lire les copies.
+
 **Sans cette clé, les copies sont illisibles.** Il y en a une par serveur. En SSH, et jamais dans une
 session Claude :
 

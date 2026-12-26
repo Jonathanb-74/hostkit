@@ -124,25 +124,52 @@ dest_ajouter() {
   if [[ "$type" == sftp ]]; then
     sudo rm -f "$DEST_DIR/${d}_ed25519" "$DEST_DIR/${d}_ed25519.pub"
     sudo ssh-keygen -q -t ed25519 -N '' -C "hostkit-$(hostname -s)" -f "$DEST_DIR/${d}_ed25519"
-    vert "Destination '$d' enregistrée"
-    echo "1. Ajoute cette clé au compte '$utilisateur' de $hote, dans ~/.ssh/authorized_keys :"
-    echo; echo "   $(sudo cat "$DEST_DIR/${d}_ed25519.pub")"; echo
-    echo "   Pas à pas pour un NAS : docs/sauvegardes.md"
-    echo "2. Lance : hostkit destination tester $d"
+    vert "Destination '$d' enregistrée. Il reste 3 étapes :"
+    echo
+    echo "1. Dépose la clé SSH de ce serveur sur $hote, pour qu'il accepte la connexion :"
+    echo
+    echo "     sudo cat $DEST_DIR/${d}_ed25519.pub > ~/cle-$d.pub"
+    echo "     cd ~ && sftp$([[ "$port" == 22 ]] || echo " -P $port") $utilisateur@$hote"
+    echo
+    echo "   Le mot de passe demandé est celui du compte '$utilisateur'. Puis, à l'invite sftp> :"
+    echo
+    echo "     cd home                      (Synology seulement)"
+    echo "     mkdir .ssh"
+    echo "     put cle-$d.pub .ssh/authorized_keys"
+    echo "     chmod 700 .ssh"
+    echo "     chmod 600 .ssh/authorized_keys"
+    echo "     bye"
+    echo
+    echo "   'put' remplace les clés déjà présentes : utilise un compte réservé à ce serveur."
+    echo "   Préparation du NAS et dépannage : docs/sauvegardes.md"
+    etape_tester 2 "$d"
+    etape_cle 3
+  elif [[ -z "$acces" || -z "$secret" ]]; then
+    vert "Destination '$d' enregistrée. Il reste 3 étapes :"
+    echo
+    echo "1. Complète CLE_ACCES et CLE_SECRETE toi-même, en SSH :"
+    echo
+    echo "     sudo nano $DEST_DIR/$d.conf"
+    etape_tester 2 "$d"
+    etape_cle 3
   else
-    vert "Destination '$d' enregistrée"
-    if [[ -z "$acces" || -z "$secret" ]]; then
-      echo "Complète CLE_ACCES et CLE_SECRETE toi-même, en SSH : sudo nano $DEST_DIR/$d.conf"
-    fi
-    echo "Puis lance : hostkit destination tester $d"
+    vert "Destination '$d' enregistrée. Il reste 2 étapes :"
+    etape_tester 1 "$d"
+    etape_cle 2
   fi
-  rappel_cle
 }
 
-rappel_cle() {
+etape_tester() { printf '\n%s. Vérifie la connexion :\n\n     hostkit destination tester %s\n' "$1" "$2"; }
+
+etape_cle() {
   echo
-  rouge "Garde la clé de chiffrement ailleurs que sur ce serveur : sans elle, les copies sont illisibles."
-  echo "  À faire toi-même, dans un terminal SSH (pas dans une session Claude) : sudo cat $DEST_CLE"
+  rouge "$1. Mets la clé de chiffrement à l'abri, dans ton gestionnaire de mots de passe :"
+  rouge "   sans elle, les copies sont illisibles. Elle est secrète : ne la mets pas avec les copies."
+  echo
+  echo "     sudo cat $DEST_CLE"
+  echo
+  echo "   À lancer toi-même en SSH, pas dans une session Claude. Déjà fait pour ce serveur ? Rien à refaire."
+  echo
 }
 
 dest_tester() {
