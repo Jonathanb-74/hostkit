@@ -13,23 +13,73 @@ hébergée par ton NAS, une copie sur ce même NAS disparaîtrait avec lui : cho
 
 ## 1. Ajouter une destination
 
-### SFTP
+### SFTP, vers un NAS
+
+Exemple avec un Synology à l'adresse `192.168.1.10`. Remplace l'adresse et les noms par les tiens.
+
+**1. Préparer le NAS**, dans DSM :
+
+1. *Utilisateur et groupe* : crée un compte réservé à ce serveur, par exemple `sauvegarde-hostkit`. Il n'a
+   pas besoin d'être administrateur.
+2. *Dossier partagé* : crée un dossier partagé `sauvegardes`. Ce doit être un dossier de premier niveau, pas
+   un sous-dossier.
+3. Dans les permissions de ce dossier, donne **Lecture/écriture** au compte. Mets les autres dossiers
+   partagés sur **Aucun accès**.
+4. *Utilisateur et groupe > Avancé* : active le service d'accueil de l'utilisateur (les dossiers personnels).
+5. *Services de fichiers > FTP* : active SFTP. Le port est 22 par défaut.
+
+**2. Déclarer la destination**, sur le serveur :
 
 ```bash
-hostkit destination ajouter nas sftp --hote 192.168.1.10 --utilisateur sauvegardes --chemin /sauvegardes
+hostkit destination ajouter nas sftp --hote 192.168.1.10 --utilisateur sauvegarde-hostkit --chemin /sauvegardes
 ```
 
-hostkit affiche une clé SSH, à ajouter au fichier `~/.ssh/authorized_keys` du compte sur le NAS.
-Utilise un compte réservé aux sauvegardes, avec accès à ce seul dossier.
+Le chemin est celui que voit le compte en SFTP : `/sauvegardes`, sans `/volume1`. Si le port n'est pas 22,
+ajoute `--port <port>`.
 
-Sur un **Synology** (étapes à vérifier selon ta version de DSM) :
+**3. Déposer la clé du serveur sur le NAS.** Toujours sur le serveur, en SSH :
 
-1. crée le compte et un dossier partagé `sauvegardes`, avec accès en lecture et écriture ;
-2. active SFTP dans *Panneau de configuration > Services de fichiers > FTP* ;
-3. active les dossiers personnels dans *Utilisateur et groupe > Avancé* ;
-4. dépose la clé dans le dossier personnel du compte : `.ssh/authorized_keys`.
+```bash
+cd ~
+sudo cat /etc/hostkit/destinations/nas_ed25519.pub > cle-nas.pub
+sftp sauvegarde-hostkit@192.168.1.10
+```
 
-Le chemin est celui que voit le compte en SFTP : `/sauvegardes`, sans `/volume1`.
+`nas` dans le nom du fichier est le nom de la destination. Avec un autre port : `sftp -P <port> ...`. Le mot
+de passe demandé est celui du compte du NAS ; il ne servira qu'ici. À l'invite `sftp>` :
+
+```
+ls
+```
+
+Tu dois voir `home` et `sauvegardes`. S'il en manque un, reprends l'étape 1. Ensuite :
+
+```
+cd home
+mkdir .ssh
+put cle-nas.pub .ssh/authorized_keys
+chmod 700 .ssh
+chmod 600 .ssh/authorized_keys
+bye
+```
+
+`put` remplace les clés déjà déposées sur ce compte : crée un compte par serveur. Le dossier `.ssh`
+n'apparaît pas avec `ls`, c'est normal (`ls -la` le montre).
+
+**4. Vérifier :**
+
+```bash
+hostkit destination tester nas
+```
+
+| Message | Cause probable |
+|---|---|
+| `Permission denied (publickey...)` | la clé n'est pas au bon endroit : reprends l'étape 3 |
+| « ce compte ne peut pas écrire dans le dossier choisi » | dossier partagé absent, ou permissions manquantes : étape 1, points 2 et 3 |
+| « pas de réponse » ou `Connection refused` | SFTP inactif, mauvaise adresse, mauvais port ou pare-feu |
+
+Avec un autre NAS ou un serveur Linux, le principe est le même : un compte, un dossier où il peut écrire, et la
+clé dans `~/.ssh/authorized_keys`.
 
 ### S3
 
@@ -40,11 +90,7 @@ hostkit destination ajouter cloud s3 --adresse https://s3.fr-par.scw.cloud --com
 Lance cette commande toi-même en SSH : hostkit demande les identifiants sans les afficher. Crée des
 identifiants limités à ce compartiment (le « bucket »).
 
-### Vérifier
-
-```bash
-hostkit destination tester nas
-```
+Puis vérifie : `hostkit destination tester cloud`.
 
 ## 2. Mettre la clé de chiffrement à l'abri
 

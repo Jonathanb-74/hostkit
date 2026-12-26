@@ -46,7 +46,7 @@ en_restic() {
     export RESTIC_PASSWORD_FILE="$cle" RESTIC_CACHE_DIR=/var/cache/hostkit-restic RESTIC_REPOSITORY="${depot:-$(lire DEPOT)}"
     options=()
     if [ "$(lire TYPE)" = sftp ]; then
-      options=(-o "sftp.args=-p $(lire PORT) -i $dir/${d}_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$dir/known_hosts")
+      options=(-o "sftp.args=-p $(lire PORT) -i $dir/${d}_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o LogLevel=ERROR -o ConnectTimeout=20 -o ServerAliveInterval=30 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$dir/known_hosts")
     else
       AWS_ACCESS_KEY_ID=$(lire CLE_ACCES); AWS_SECRET_ACCESS_KEY=$(lire CLE_SECRETE); AWS_DEFAULT_REGION=$(lire REGION)
       export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION
@@ -127,6 +127,7 @@ dest_ajouter() {
     vert "Destination '$d' enregistrée"
     echo "1. Ajoute cette clé au compte '$utilisateur' de $hote, dans ~/.ssh/authorized_keys :"
     echo; echo "   $(sudo cat "$DEST_DIR/${d}_ed25519.pub")"; echo
+    echo "   Pas à pas pour un NAS : docs/sauvegardes.md"
     echo "2. Lance : hostkit destination tester $d"
   else
     vert "Destination '$d' enregistrée"
@@ -145,13 +146,19 @@ rappel_cle() {
 }
 
 dest_tester() {
-  local d="$1" code=0
+  local d="$1" code=0 sortie
   exiger_dest "$d"
   info "Connexion à '$d'"
   controler_dest "$d" || code=$?
   if (( code == 10 )); then
     info "Premier usage : création du dépôt chiffré"
-    en_restic "$d" init >/dev/null || die "création du dépôt impossible"
+    if ! sortie=$(en_restic "$d" init 2>&1); then
+      rouge "$(tail -n 4 <<< "$sortie")"
+      if grep -qi 'permission denied' <<< "$sortie"; then
+        die "connexion réussie, mais ce compte ne peut pas écrire dans le dossier choisi : vérifie que le dossier existe et que le compte y a accès en lecture et écriture"
+      fi
+      die "création du dépôt impossible"
+    fi
   elif (( code != 0 )); then
     rouge "$DEST_ERREUR"; die "destination '$d' inutilisable"
   fi
