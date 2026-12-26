@@ -25,6 +25,7 @@ if (is_array($etat)) {
     $projets = array_filter($etat['projets'], fn ($p) => $p['type'] !== 'gestion');
     $sauvegardes = array_filter(array_column($projets, 'sauvegardes', 'nom'));
     $nb = count($alertes);
+    $sansCopie = array_column(array_filter($projets, fn ($p) => ! $p['envois'] && ($p['base'] !== null || $p['fichiers_declares'])), 'nom');
 }
 ?>
 <!DOCTYPE html>
@@ -111,6 +112,9 @@ if (is_array($etat)) {
         <div>Fichiers <?= e(ilya($p['copies'][0], $maintenant)) ?></div>
         <?php } elseif ($p['fichiers_declares']) { ?><div>Fichiers <span class="note">jamais</span></div><?php } ?>
         <?php if ($p['base'] === null && ! $p['fichiers_declares'] && ! $p['sauvegardes'] && ! $p['copies']) { ?><span class="note">rien de déclaré</span><?php } ?>
+        <?php foreach ($p['envois'] as $destination => $envoi) { ?>
+        <div>Copie <?= e($destination) ?> <?= $envoi === null ? '<span class="note">jamais</span>' : e(ilya($envoi, $maintenant)) ?></div>
+        <?php } ?>
         <?php if ($p['donnees_oubliees']) { ?><span class="note">Non déclaré : <?= e(implode(', ', $p['donnees_oubliees'])) ?></span><?php } ?>
       </td>
     </tr>
@@ -122,8 +126,8 @@ if (is_array($etat)) {
   <h2>Sauvegardes des bases</h2>
   <p class="intro"><?= $prod
       ? 'Les bases et les fichiers déclarés sont sauvegardés la nuit et avant chaque mise à jour, puis gardés '.e($etat['sauvegarde_jours']).' jours.'
-      : 'Sur un serveur de développement, les données sont sauvegardées seulement sur demande.' ?>
-    Tout est sur ce serveur : garde aussi une copie ailleurs.</p>
+      : 'Sur un serveur de développement, les données sont sauvegardées sur demande, et la nuit pour les projets copiés ailleurs.' ?>
+    <?= $sansCopie ? 'Sans copie hors de ce serveur : '.e(implode(', ', $sansCopie)).'.' : '' ?></p>
   <?php
   $listes = [[$sauvegardes, ''], [$etat['anciennes_sauvegardes'], ' (projet retiré)']];
   if (! $sauvegardes && ! $etat['anciennes_sauvegardes']) { ?><p>Aucune sauvegarde faite par hostkit.</p><?php }

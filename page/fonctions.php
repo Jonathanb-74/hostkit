@@ -118,6 +118,13 @@ function alertes(array $etat, int $maintenant): array
                 $a[] = [$p['nom'], 'Dernière sauvegarde '.ilya($derniere, $maintenant)];
             }
         }
+        foreach ($p['envois'] as $destination => $envoi) {
+            if ($envoi === null) {
+                $a[] = [$p['nom'], "Jamais copié vers « $destination »"];
+            } elseif ($maintenant - $envoi > 26 * 3600) {
+                $a[] = [$p['nom'], "Dernière copie vers « $destination » ".ilya($envoi, $maintenant)];
+            }
+        }
     }
 
     return $a;

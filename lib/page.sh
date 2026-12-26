@@ -53,7 +53,7 @@ paquets_a_mettre_a_jour() { apt list --upgradable 2>/dev/null | grep -c upgradab
 # etat_projet <nom> <sortie de supervisorctl status> <sauvegardes en JSON> <copies de fichiers en JSON>
 etat_projet() {
   local nom="$1" programmes="$2" sauvegardes="$3" type=projet local_url="" public="" acces="" depot
-  local commit="" sujet="" date="" code="" session="" taches='[]' utiles="" manquantes="" oubliees="" declares=""
+  local commit="" sujet="" date="" code="" session="" taches='[]' utiles="" manquantes="" oubliees="" declares="" envois='{}' d
   if est_protege "$nom"; then type=gestion; elif est_site "$nom"; then type=site; fi
 
   if [[ "$type" == site ]]; then depot=$(conf_get "$nom" GIT)
@@ -81,12 +81,18 @@ etat_projet() {
   if [[ "$type" != gestion ]]; then
     declares=$(chemins_presents "$nom")
     oubliees=$(en_cache "oubliees-$nom-${commit:-aucun}" 3600 donnees_oubliees "$nom")
+    # { "nas": date du dernier envoi, ou null }
+    if [[ -n "$declares$(conf_get "$nom" DB)" ]]; then
+      envois=$(dest_du_site "$nom" | while IFS= read -r d; do
+          printf '%s\t%s\n' "$d" "$(cat "$DEST_ETAT/$nom.$d" 2>/dev/null || true)"
+        done | jq -Rnc '[inputs | split("\t") | {key:.[0], value:(.[1] | tonumber? // null)}] | from_entries')
+    fi
   fi
 
   jq -nc --arg nom "$nom" --arg type "$type" --arg local "$local_url" --arg public "${public:+https://$public}" \
     --arg acces "$acces" --arg depot "$(lien_depot "$depot")" --arg commit "$commit" --arg sujet "$sujet" \
     --arg date "$date" --arg code "$code" --arg session "$session" --arg php "$(php_site "$nom")" \
-    --arg base "$(conf_get "$nom" DB)" --arg manquantes "$manquantes" --arg declares "$declares" --arg oubliees "$oubliees" --argjson copies "$4" \
+    --arg base "$(conf_get "$nom" DB)" --arg manquantes "$manquantes" --arg declares "$declares" --arg oubliees "$oubliees" --argjson copies "$4" --argjson envois "${envois:-{\}}" \
     --argjson taches "$taches" --argjson sauvegardes "$sauvegardes" '
     def lignes: split("\n") | map(select(. != ""));
     def vide: if . == "" then null else . end;
@@ -94,7 +100,7 @@ etat_projet() {
      version:(if $commit == "" then null else {commit:$commit, sujet:$sujet, date:($date|tonumber)} end),
      code:($code|vide), session:($session|vide), php:$php, base:($base|vide), taches:$taches,
      taches_manquantes:($manquantes | lignes), fichiers_declares:($declares | lignes),
-     donnees_oubliees:($oubliees | lignes), copies:($copies[$nom] // []),
+     donnees_oubliees:($oubliees | lignes), copies:($copies[$nom] // []), envois:$envois,
      sauvegardes:($sauvegardes[$nom] // [])}'
 }
 

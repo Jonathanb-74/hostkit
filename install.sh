@@ -206,9 +206,9 @@ installer_paquets() {
     "php$PHP_VERSION-fpm" "php$PHP_VERSION-cli" "php$PHP_VERSION-bcmath" "php$PHP_VERSION-curl"
     "php$PHP_VERSION-gd" "php$PHP_VERSION-intl" "php$PHP_VERSION-mbstring" "php$PHP_VERSION-mysql"
     "php$PHP_VERSION-sqlite3" "php$PHP_VERSION-xml" "php$PHP_VERSION-zip"
-    composer nodejs npm tmux jq git curl ca-certificates openssl unattended-upgrades cloudflared
+    composer nodejs npm tmux jq git curl ca-certificates openssl unattended-upgrades cloudflared rsync restic
   )
-  if [[ "$PROFIL" == "prod" ]]; then voulus+=(ufw openssh-client rsync); fi
+  if [[ "$PROFIL" == "prod" ]]; then voulus+=(ufw openssh-client); fi
   for p in "${voulus[@]}"; do
     [[ "$(dpkg-query -W -f='${db:Status-Status}' "$p" 2>/dev/null)" == "installed" ]] || manquants+=("$p")
   done
@@ -396,7 +396,7 @@ configurer_prod() {
   installer_fichier "$MODELES_DIR/systemd/hostkit-sauvegarde.timer" /etc/systemd/system/hostkit-sauvegarde.timer 644 root
   if (( modif || CHANGE )); then ex systemctl daemon-reload; fi
   ex systemctl enable --now hostkit-sauvegarde.timer
-  A_FAIRE+=("Copier régulièrement /var/backups/hostkit hors de ce serveur (ou sauvegarder toute la VM)")
+  A_FAIRE+=("Choisir où copier les sauvegardes hors de ce serveur : hostkit destination (docs/sauvegardes.md)")
 }
 
 # ---------------------------------------------------------------- 8. Claude --

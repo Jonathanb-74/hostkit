@@ -93,7 +93,7 @@ Chaque nuit et avant chaque mise à jour, hostkit sauvegarde dans `/var/backups/
 Tout est conservé 14 jours.
 
 - Si un site a des fichiers non déclarés, hostkit le signale après la mise à jour et sur la page d'état.
-- Ces sauvegardes sont sur le même serveur. Copie-les ailleurs, ou sauvegarde toute la machine.
+- Ces sauvegardes sont sur le même serveur. [Copie-les ailleurs](sauvegardes.md), vers un NAS ou un stockage S3.
 
 Pour restaurer :
 

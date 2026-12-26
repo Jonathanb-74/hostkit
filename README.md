@@ -124,6 +124,7 @@ Tes réglages, tes projets et tes mots de passe sont conservés.
 
 - [Serveur de production](docs/production.md)
 - [Préparer un projet pour hostkit](docs/projet.md)
+- [Copier les sauvegardes hors du serveur](docs/sauvegardes.md)
 - [Configurer Cloudflare](docs/cloudflare.md)
 - [Réglages, fichiers et dépannage](docs/reglages.md)
 

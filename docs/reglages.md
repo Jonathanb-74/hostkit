@@ -15,6 +15,7 @@ L'installation crée ces fichiers. Ne les partage pas et ne les ajoute jamais à
 |---|---|
 | `~/.my.cnf` | accès à la base de données |
 | `~/.config/cloudflare/env` | jeton Cloudflare |
+| `/etc/hostkit/destinations/` | adresses et identifiants des [copies hors du serveur](sauvegardes.md), clé de chiffrement |
 | `/etc/cloudflared/token` | jeton du tunnel, créé par `hostkit tunnel` |
 
 Pour les créer à la main, avec les droits `600` :
@@ -70,6 +71,7 @@ tests/confiance.sh
 tests/taches.sh
 tests/page.sh
 tests/fichiers.sh
+tests/destinations.sh
 tests/apache.sh
 tests/cloudflare.sh
 ```

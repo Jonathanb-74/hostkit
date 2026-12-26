@@ -8,7 +8,7 @@ HOSTKIT_DIR="$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")"
 projet() {
   jq -nc --arg n "$1" '{nom:$n, type:"site", local:"http://\($n).prod.local", public:"https://\($n).example.net", acces:"protege",
     depot:"https://github.com/moi/\($n)", version:{commit:"1a2b3c4", sujet:"Ajoute la recherche", date:(now-86400|floor)},
-    code:"200", session:null, php:"8.5", base:$n, taches:[], taches_manquantes:[], fichiers_declares:[], donnees_oubliees:[], copies:[],
+    code:"200", session:null, php:"8.5", base:$n, taches:[], taches_manquantes:[], fichiers_declares:[], donnees_oubliees:[], copies:[], envois:{},
     sauvegardes:[{taille:2400000, date:(now-7200|floor)}, {taille:2300000, date:(now-93600|floor)}]} | '"$2"
 }
 # etat <filtre jq> : lit les projets sur l'entrée standard
@@ -57,6 +57,10 @@ projet blog '.donnees_oubliees=["public/uploads"]' | etat . | essai "données ou
 projet blog '.fichiers_declares=["data"]'   | etat . | essai "fichiers jamais copiés" "jamais été sauvegardés"
 projet blog '.fichiers_declares=["data"] | .copies=[(now-7200|floor)]' | etat . | essai "fichiers copiés" "Tout va bien"
 projet blog '.fichiers_declares=["data"] | .copies=[(now-200000|floor)]' | etat . | essai "copie trop ancienne" "sauvegarde des fichiers il y a 2 jours"
+projet blog '.envois={nas:(now-7200|floor)}' | etat . | essai "copie envoyée" "Copie nas il y a 2 h" "à vérifier"
+projet blog '.envois={nas:null}'            | etat . | essai "copie jamais envoyée" "Jamais copié vers « nas »"
+projet blog '.envois={nas:(now-7200|floor), s3:(now-200000|floor)}' | etat '.profil="dev"' | essai "copie trop ancienne, en dev aussi" "copie vers « s3 » il y a 2 jours" "vers « nas »"
+projet blog .                               | etat . | essai "sans copie ailleurs" "Sans copie hors de ce serveur : blog"
 projet blog '.donnees_oubliees=["x"]'       | etat '.profil="dev"' | essai "dev : données oubliées sans alerte" "Tout va bien"
 true                                        | etat . | essai "aucun projet" "Aucun projet"
 projet blog '.version.sujet="<script>alert(1)</script>"' | etat . | essai "texte piégé neutralisé" "&lt;script&gt;" "<script"

@@ -1,0 +1,374 @@
+# shellcheck shell=bash
+# Copies des sauvegardes hors du serveur, avec restic : chiffrées avant l'envoi, et seul ce qui a
+# changé est transmis. Chargé par bin/hostkit après lib/restauration.sh.
+#
+#   /etc/hostkit/destinations/           réservé à root
+#     cle                                clé de chiffrement des copies de CE serveur
+#     <destination>.conf                 adresse et, pour S3, identifiants
+#     <destination>_ed25519[.pub]        clé SSH propre à une destination SFTP
+#   ~/.config/claude-rc/<site>.env       DESTINATIONS=nas,s3  ('aucune' ; absent : choix par défaut)
+#   ~/.config/claude-rc/_destinations.env  DEFAUT=nas
+#
+# Chaque serveur a son propre dépôt restic dans la destination ; ses sites s'y partagent la place.
+
+DEST_DIR="/etc/hostkit/destinations"
+DEST_CLE="$DEST_DIR/cle"
+DEST_CONF="_destinations"
+DEST_ETAT="$HOME/.local/state/hostkit/envois"
+# Copies gardées dans chaque destination, par site
+DEST_GARDER=(--keep-daily 14 --keep-weekly 8 --keep-monthly 6)
+
+valider_dest() {
+  [[ "${1:-}" =~ ^[a-z0-9][a-z0-9-]{0,29}$ && "$1" != "aucune" && "$1" != "defaut" && "$1" != "cle" ]] \
+    || die "nom de destination invalide : '${1:-}' (minuscules, chiffres et tirets)"
+}
+dest_existe() { sudo test -f "$DEST_DIR/$1.conf"; }
+exiger_dest() { valider_dest "${1:-}"; dest_existe "$1" || die "destination '$1' inconnue (hostkit destination)"; }
+dest_lire()   { sudo sed -n "s/^$2=//p" "$DEST_DIR/$1.conf" | tail -n 1; }
+dest_liste()  { sudo find "$DEST_DIR" -maxdepth 1 -name '*.conf' -printf '%f\n' 2>/dev/null | sed 's/\.conf$//' | sort || true; }
+
+# Destinations d'un site, une par ligne
+dest_du_site() {
+  local v; v=$(conf_get "$1" DESTINATIONS)
+  [[ -n "$v" ]] || v=$(conf_get "$DEST_CONF" DEFAUT)
+  if [[ -n "$v" && "$v" != "aucune" ]]; then tr ',' '\n' <<< "$v"; fi
+}
+
+# en_restic <destination> <arguments restic>... : lancé en root, dans le dossier RESTIC_DANS s'il est donné.
+# Les secrets restent dans les fichiers de root : jamais en argument ni à l'écran.
+# shellcheck disable=SC2016
+en_restic() {
+  local d="$1"; shift
+  sudo bash -c '
+    set -euo pipefail
+    dir=$1 d=$2 dans=$3 depot=$4 cle=$5 delai=$6; shift 6
+    lire() { sed -n "s/^$1=//p" "$dir/$d.conf" | tail -n 1; }
+    export RESTIC_PASSWORD_FILE="$cle" RESTIC_CACHE_DIR=/var/cache/hostkit-restic RESTIC_REPOSITORY="${depot:-$(lire DEPOT)}"
+    options=()
+    if [ "$(lire TYPE)" = sftp ]; then
+      options=(-o "sftp.args=-p $(lire PORT) -i $dir/${d}_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=20 -o ServerAliveInterval=30 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$dir/known_hosts")
+    else
+      AWS_ACCESS_KEY_ID=$(lire CLE_ACCES); AWS_SECRET_ACCESS_KEY=$(lire CLE_SECRETE); AWS_DEFAULT_REGION=$(lire REGION)
+      export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION
+    fi
+    [ -z "$dans" ] || cd "$dans"
+    exec ${delai:+timeout "$delai"} restic "${options[@]}" --retry-lock 5m "$@"' \
+    bash "$DEST_DIR" "$d" "${RESTIC_DANS:-}" "${RESTIC_DEPOT:-}" "${RESTIC_CLE:-$DEST_CLE}" "${RESTIC_DELAI:-}" "$@"
+}
+
+# Contrôle rapide : restic insiste un quart d'heure quand un serveur S3 ne répond pas.
+# Codes : 0 prête, 10 pas encore de dépôt, 12 autre clé, 124 pas de réponse. Détail dans DEST_ERREUR.
+controler_dest() {
+  local code=0
+  DEST_ERREUR=$(RESTIC_DELAI=60 en_restic "$1" cat config </dev/null 2>&1) || code=$?
+  case "$code" in
+    0)   DEST_ERREUR="" ;;
+    10)  DEST_ERREUR="jamais préparée : hostkit destination tester $1" ;;
+    12)  DEST_ERREUR="un dépôt existe déjà à cet endroit, avec une autre clé de chiffrement : $(dest_lire "$1" DEPOT)" ;;
+    124) DEST_ERREUR="pas de réponse, ou identifiants refusés : $(dest_lire "$1" DEPOT)" ;;
+    *)   DEST_ERREUR=$(tail -n 4 <<< "$DEST_ERREUR") ;;
+  esac
+  return "$code"
+}
+
+# ------------------------------------------------------------------- réglages --
+dest_ajouter() {
+  local d="${1:-}" type="${2:-}" hote="" utilisateur="" chemin="" port=22 adresse="" compartiment="" region="" depot acces="" secret=""
+  valider_dest "$d"; shift 2 || die "usage : hostkit destination ajouter <nom> sftp|s3 ..."
+  [[ "$type" == sftp || "$type" == s3 ]] || die "type inconnu : '$type' (sftp ou s3)"
+  while (( $# )); do
+    [[ -n "${2:-}" ]] || die "$1 attend une valeur"
+    case "$type $1" in
+      "sftp --hote")        hote="$2" ;;
+      "sftp --utilisateur") utilisateur="$2" ;;
+      "sftp --port")        port="$2" ;;
+      "s3 --adresse")       adresse="${2%/}" ;;
+      "s3 --compartiment")  compartiment="$2" ;;
+      "s3 --region")        region="$2" ;;
+      *" --chemin")         chemin="${2%/}" ;;
+      *) die "option inconnue pour $type : $1" ;;
+    esac
+    shift 2
+  done
+  command -v restic >/dev/null || die "restic n'est pas installé : relance install.sh"
+  ! dest_existe "$d" || die "la destination '$d' existe déjà (hostkit destination retirer $d)"
+  [[ -z "$chemin" || ( "$chemin" =~ ^[A-Za-z0-9._/-]+$ && ! "$chemin" =~ (^|/)\.\.(/|$) ) ]] || die "chemin invalide : '$chemin'"
+
+  if [[ "$type" == sftp ]]; then
+    [[ "$hote" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || die "indique --hote (nom ou adresse IP)"
+    [[ "$utilisateur" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]] || die "indique --utilisateur"
+    [[ -n "$chemin" ]] || die "indique --chemin (dossier de destination)"
+    valider_port "$port"
+    depot="sftp:$utilisateur@$hote:$chemin/$(hostname -s)"
+  else
+    [[ "$adresse" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || die "indique --adresse (ex. https://s3.fr-par.scw.cloud)"
+    [[ "$compartiment" =~ ^[a-z0-9][a-z0-9.-]+$ ]] || die "indique --compartiment (le « bucket »)"
+    [[ -z "$region" || "$region" =~ ^[a-z0-9-]+$ ]] || die "région invalide"
+    depot="s3:$adresse/$compartiment/${chemin:+${chemin#/}/}$(hostname -s)"
+    if [[ -t 0 ]]; then
+      read -r -s -p "Clé d'accès S3 (rien ne s'affiche ; vide : plus tard) : " acces; echo
+      read -r -s -p "Clé secrète S3 : " secret; echo
+    fi
+  fi
+
+  sudo install -d -m 700 "$DEST_DIR"
+  if ! sudo test -s "$DEST_CLE"; then
+    openssl rand -base64 33 | ecrire_root 600 "$DEST_CLE" || die "création de la clé impossible"
+  fi
+  {
+    printf 'TYPE=%s\nDEPOT=%s\n' "$type" "$depot"
+    if [[ "$type" == sftp ]]; then printf 'PORT=%s\n' "$port"
+    else printf 'REGION=%s\nCLE_ACCES=%s\nCLE_SECRETE=%s\n' "$region" "$acces" "$secret"; fi
+  } | ecrire_root 600 "$DEST_DIR/$d.conf" || die "écriture de la destination impossible"
+
+  if [[ "$type" == sftp ]]; then
+    sudo rm -f "$DEST_DIR/${d}_ed25519" "$DEST_DIR/${d}_ed25519.pub"
+    sudo ssh-keygen -q -t ed25519 -N '' -C "hostkit-$(hostname -s)" -f "$DEST_DIR/${d}_ed25519"
+    vert "Destination '$d' enregistrée"
+    echo "1. Ajoute cette clé au compte '$utilisateur' de $hote, dans ~/.ssh/authorized_keys :"
+    echo; echo "   $(sudo cat "$DEST_DIR/${d}_ed25519.pub")"; echo
+    echo "2. Lance : hostkit destination tester $d"
+  else
+    vert "Destination '$d' enregistrée"
+    if [[ -z "$acces" || -z "$secret" ]]; then
+      echo "Complète CLE_ACCES et CLE_SECRETE toi-même, en SSH : sudo nano $DEST_DIR/$d.conf"
+    fi
+    echo "Puis lance : hostkit destination tester $d"
+  fi
+  rappel_cle
+}
+
+rappel_cle() {
+  echo
+  rouge "Garde la clé de chiffrement ailleurs que sur ce serveur : sans elle, les copies sont illisibles."
+  echo "  À faire toi-même, dans un terminal SSH (pas dans une session Claude) : sudo cat $DEST_CLE"
+}
+
+dest_tester() {
+  local d="$1" code=0
+  exiger_dest "$d"
+  info "Connexion à '$d'"
+  controler_dest "$d" || code=$?
+  if (( code == 10 )); then
+    info "Premier usage : création du dépôt chiffré"
+    en_restic "$d" init >/dev/null || die "création du dépôt impossible"
+  elif (( code != 0 )); then
+    rouge "$DEST_ERREUR"; die "destination '$d' inutilisable"
+  fi
+  en_restic "$d" unlock >/dev/null 2>&1 || true
+  en_restic "$d" check >/dev/null || die "le dépôt de '$d' est abîmé (restic check)"
+  vert "Destination '$d' prête"
+}
+
+# Vérifie une liste de destinations et l'affiche séparée par des virgules
+dest_choix() {
+  local d
+  if [[ "$*" == "aucune" ]]; then echo aucune; return 0; fi
+  for d in "$@"; do exiger_dest "$d"; done
+  (IFS=,; echo "$*")
+}
+
+dest_site() {
+  local nom="${1:-}" choix; shift || true
+  valider_nom "$nom"
+  [[ -f "$(conf_file "$nom")" ]] || die "projet '$nom' inconnu"
+  (( $# )) || die "indique une ou plusieurs destinations, 'defaut' ou 'aucune'"
+  if [[ "$*" == "defaut" ]]; then choix=""; else choix=$(dest_choix "$@") || exit 1; fi
+  conf_set "$nom" DESTINATIONS "$choix"
+  choix=$(dest_du_site "$nom" | paste -sd' ')
+  if [[ -z "$choix" ]]; then vert "'$nom' n'est pas copié hors du serveur"; return 0; fi
+  vert "'$nom' sera copié chaque nuit vers : $choix (tout de suite : hostkit sauvegarde $nom)"
+  a_sauvegarder "$nom" || rouge "Rien à copier pour l'instant : '$nom' n'a ni base, ni SAUVEGARDER= dans son .hostkit"
+  activer_sauvegarde_nuit
+}
+
+dest_defaut() {
+  local choix
+  (( $# )) || die "indique une ou plusieurs destinations, ou 'aucune'"
+  choix=$(dest_choix "$@") || exit 1
+  conf_set "$DEST_CONF" DEFAUT "$choix"
+  if [[ "$choix" == aucune ]]; then vert "Par défaut, les projets ne sont pas copiés hors du serveur"; return 0; fi
+  vert "Par défaut, les projets seront copiés chaque nuit vers : ${choix//,/ }"
+  activer_sauvegarde_nuit
+}
+
+# En dev, la sauvegarde de nuit n'existe pas tant qu'aucune destination n'est choisie
+activer_sauvegarde_nuit() {
+  local u
+  [[ ! -f /etc/systemd/system/hostkit-sauvegarde.timer ]] || return 0
+  for u in service timer; do
+    rendre "systemd/hostkit-sauvegarde.$u" UTILISATEUR="$ADMIN_USER" | ecrire_root 644 "/etc/systemd/system/hostkit-sauvegarde.$u"
+  done
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now hostkit-sauvegarde.timer >/dev/null 2>&1
+  info "Sauvegarde automatique activée, chaque nuit"
+}
+
+dest_retirer() {
+  local d="$1" f nom utilisent=""
+  exiger_dest "$d"
+  if [[ ",$(conf_get "$DEST_CONF" DEFAUT)," == *",$d,"* ]]; then utilisent="(choix par défaut) "; fi
+  for f in "$CONF_DIR"/*.env; do
+    nom=$(basename "$f" .env)
+    if [[ ",$(conf_get "$nom" DESTINATIONS)," == *",$d,"* ]]; then utilisent+="$nom "; fi
+  done
+  [[ -z "$utilisent" ]] || die "'$d' est encore utilisée par : $utilisent"
+  sudo rm -f "$DEST_DIR/$d.conf" "$DEST_DIR/${d}_ed25519" "$DEST_DIR/${d}_ed25519.pub"
+  rm -f "$DEST_ETAT"/*".$d"
+  vert "Destination '$d' retirée. Les copies déjà envoyées y restent, ainsi que la clé de chiffrement ici."
+}
+
+dest_afficher() {
+  local d f nom
+  if [[ -z "$(dest_liste)" ]]; then
+    info "Aucune destination. Pour en ajouter une : hostkit destination ajouter <nom> sftp|s3 ..."; return 0
+  fi
+  printf '%-16s %-6s %s\n' DESTINATION TYPE ADRESSE
+  while IFS= read -r d; do printf '%-16s %-6s %s\n' "$d" "$(dest_lire "$d" TYPE)" "$(dest_lire "$d" DEPOT)"; done < <(dest_liste)
+  echo; echo "Par défaut : $(conf_get "$DEST_CONF" DEFAUT | sed 's/,/ /g' | grep . || echo aucune)"
+  echo; printf '%-16s %-24s %s\n' PROJET DESTINATIONS "DERNIER ENVOI"
+  for f in "$CONF_DIR"/*.env; do
+    nom=$(basename "$f" .env)
+    [[ "$nom" != _* ]] && a_sauvegarder "$nom" || continue
+    if [[ -z "$(dest_du_site "$nom")" ]]; then printf '%-16s %-24s %s\n' "$nom" aucune -; continue; fi
+    while IFS= read -r d; do
+      printf '%-16s %-24s %s\n' "$nom" "$d" \
+        "$(if [[ -f "$DEST_ETAT/$nom.$d" ]]; then date -d "@$(<"$DEST_ETAT/$nom.$d")" '+%d/%m/%Y %H:%M'; else echo jamais; fi)"
+    done < <(dest_du_site "$nom")
+  done
+}
+
+# ---------------------------------------------------------------------- envoi --
+# Une destination en panne n'est essayée qu'une fois par passage, pas une fois par site
+declare -gA DEST_PANNES=()
+
+# envoyer <site> : copie sa dernière sauvegarde locale vers chacune de ses destinations
+envoyer() {
+  local nom="$1" d date_base date_fichiers date temp="/var/backups/hostkit/envoi/$1" echecs=0 sortie
+  [[ -n "$(dest_du_site "$nom")" ]] || return 0
+  date_base=$(dates_bases "$nom" | head -n 1); date_fichiers=$(dates_fichiers "$nom" | head -n 1)
+  date=$(printf '%s\n%s\n' "$date_base" "$date_fichiers" | sort | tail -n 1)
+  [[ -n "$date" ]] || return 0
+
+  # Chemins toujours identiques d'un envoi à l'autre, et base non compressée : restic ne transmet
+  # alors que les différences. Les fichiers sont des liens physiques, sans place supplémentaire.
+  sudo rm -rf "$temp"; sudo install -d -m 700 /var/backups/hostkit/envoi "$temp"
+  if [[ -n "$date_base" ]]; then
+    # shellcheck disable=SC2016
+    sudo bash -c 'set -euo pipefail; umask 077; zcat "$1.sql.gz" > "$2/base.sql"; [ ! -f "$1.env" ] || cp "$1.env" "$2/env"' \
+      bash "$SAUVEGARDES_BASES/$nom/$date_base" "$temp" || { sudo rm -rf "$temp"; rouge "préparation de l'envoi impossible"; return 1; }
+  elif d=$(sudo find "$SAUVEGARDES_BASES/$nom" -name '*.env' 2>/dev/null | sort | tail -n 1) && [[ -n "$d" ]]; then sudo cp "$d" "$temp/env"; fi
+  if [[ -n "$date_fichiers" ]]; then sudo cp -al "$SAUVEGARDES_FICHIERS/$nom/$date_fichiers" "$temp/fichiers" || { sudo rm -rf "$temp"; rouge "préparation de l'envoi impossible"; return 1; }; fi
+
+  mkdir -p "$DEST_ETAT"
+  while IFS= read -r d; do
+    if ! dest_existe "$d"; then rouge "'$nom' : destination '$d' inconnue"; echecs=1; continue; fi
+    if [[ -n "${DEST_PANNES[$d]:-}" ]] || ! controler_dest "$d"; then
+      [[ -n "${DEST_PANNES[$d]:-}" ]] || { DEST_PANNES[$d]=1; rouge "Destination '$d' : $DEST_ERREUR"; }
+      rouge "'$nom' n'a pas été envoyé vers '$d'"; echecs=1; continue
+    fi
+    en_restic "$d" unlock </dev/null >/dev/null 2>&1 || true
+    if sortie=$(RESTIC_DANS="$temp" en_restic "$d" backup . --quiet --ignore-ctime --group-by host,tags \
+          --host "$(hostname -s)" --tag "$nom" --time "${date:0:4}-${date:4:2}-${date:6:2} ${date:9:2}:${date:11:2}:${date:13:2}" </dev/null 2>&1); then
+      date +%s > "$DEST_ETAT/$nom.$d"
+      info "Copie envoyée : $nom vers '$d'"
+      en_restic "$d" forget --quiet --tag "$nom" --group-by host,tags "${DEST_GARDER[@]}" </dev/null >/dev/null 2>&1 \
+        || rouge "'$d' : ménage des anciennes copies impossible"
+    else
+      rouge "Envoi de '$nom' vers '$d' impossible :"; tail -n 4 <<< "$sortie" >&2; echecs=1
+    fi
+  done < <(dest_du_site "$nom")
+  sudo rm -rf "$temp"
+  return "$echecs"
+}
+
+# Une fois par semaine : libère la place des copies supprimées et contrôle les dépôts
+entretenir_destinations() {
+  local d marque echecs=0
+  mkdir -p "$DEST_ETAT"
+  while IFS= read -r d; do
+    marque="$DEST_ETAT/_entretien.$d"
+    if [[ -n "$(find "$marque" -mtime -7 2>/dev/null)" ]]; then continue; fi
+    # Destination enregistrée mais jamais utilisée : rien à entretenir
+    if ! compgen -G "$DEST_ETAT/*.$d" >/dev/null; then continue; fi
+    if [[ -z "${DEST_PANNES[$d]:-}" ]] && controler_dest "$d" && en_restic "$d" prune --quiet </dev/null >/dev/null && en_restic "$d" check --quiet </dev/null >/dev/null; then touch "$marque"
+    else rouge "Contrôle de la destination '$d' en échec"; echecs=1; fi
+  done < <(dest_liste)
+  return "$echecs"
+}
+
+# --------------------------------------------------------------- récupération --
+# Rapatrie une copie parmi les sauvegardes locales ; 'hostkit restaurer' fait le reste.
+dest_recuperer() {
+  local d="${1:-}" nom="${2:-}" date="" serveur="" liste id temp cle="" RESTIC_DEPOT="" RESTIC_CLE=""
+  exiger_dest "$d"; valider_nom "$nom"; shift 2
+  while (( $# )); do
+    case "$1" in
+      --serveur) serveur="${2:-}"; [[ "$serveur" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] || die "--serveur attend le nom de l'ancien serveur"; shift 2 ;;
+      -*) die "option inconnue : $1" ;;
+      *)  date="$1"; shift ;;
+    esac
+  done
+  [[ -z "$date" || "$date" =~ $FORMAT_DATE ]] || die "copie invalide : '$date'"
+  if [[ -n "$serveur" ]]; then
+    # Reprise après la perte d'un serveur : son dépôt, et sa clé de chiffrement
+    RESTIC_DEPOT=$(dest_lire "$d" DEPOT); RESTIC_DEPOT="${RESTIC_DEPOT%/*}/$serveur"
+    RESTIC_CLE="$DEST_DIR/cle-$serveur"
+    if ! sudo test -s "$RESTIC_CLE"; then
+      [[ -t 0 ]] || die "place d'abord la clé de l'ancien serveur, en SSH : sudo nano $RESTIC_CLE"
+      read -r -s -p "Clé de chiffrement de '$serveur' (rien ne s'affiche) : " cle; echo
+      printf '%s\n' "$cle" | ecrire_root 600 "$RESTIC_CLE"
+    fi
+  fi
+  controler_dest "$d" || case $? in
+    10) die "aucune copie${serveur:+ du serveur '$serveur'} dans '$d'" ;;
+    12) die "cette clé de chiffrement n'ouvre pas les copies${serveur:+ de '$serveur' : corrige $RESTIC_CLE (sudo nano)}" ;;
+    *)  rouge "$DEST_ERREUR"; die "destination '$d' inutilisable" ;;
+  esac
+  liste=$(en_restic "$d" snapshots --json --tag "$nom" | jq -r '.[] | [.short_id, (.time | gsub("[-+T:]"; "") | .[0:14])] | @tsv' \
+    | sed -E 's/\t([0-9]{8})([0-9]{6})$/\t\1-\2/' | sort -k2,2r) || die "lecture de '$d' impossible"
+  [[ -n "$liste" ]] || die "aucune copie de '$nom' dans '$d'"
+  if [[ -z "$date" ]]; then
+    printf '%-18s %s\n' DATE COPIE
+    while IFS=$'\t' read -r id date; do printf '%-18s %s\n' "$(date_lisible "$date")" "$date"; done <<< "$liste"
+    echo; echo "Pour en rapatrier une : hostkit destination recuperer $d $nom <COPIE>${serveur:+ --serveur $serveur}"
+    return 0
+  fi
+  id=$(awk -v d="$date" '$2 == d {print $1; exit}' <<< "$liste")
+  [[ -n "$id" ]] || die "copie introuvable : $date"
+  if sudo test -e "$SAUVEGARDES_BASES/$nom/$date.sql.gz" || sudo test -e "$SAUVEGARDES_FICHIERS/$nom/$date"; then
+    die "cette sauvegarde est déjà sur le serveur : hostkit restaurer $nom $date"
+  fi
+
+  temp="/var/backups/hostkit/reception/$nom"
+  sudo rm -rf "$temp"; sudo install -d -m 700 /var/backups/hostkit/reception "$temp"
+  info "Téléchargement et vérification"
+  en_restic "$d" restore "$id" --quiet --verify --target "$temp" >/dev/null || { sudo rm -rf "$temp"; die "récupération impossible"; }
+  sudo install -d -m 700 "$SAUVEGARDES_BASES/$nom" "$SAUVEGARDES_FICHIERS" "$SAUVEGARDES_FICHIERS/$nom"
+  # shellcheck disable=SC2016
+  sudo bash -c 'set -euo pipefail; umask 077
+    if [ -f "$1/base.sql" ]; then gzip < "$1/base.sql" > "$2.sql.gz"; fi
+    if [ -f "$1/env" ]; then cp "$1/env" "$2.env"; fi
+    if [ -d "$1/fichiers" ]; then mv "$1/fichiers" "$3"; fi' \
+    bash "$temp" "$SAUVEGARDES_BASES/$nom/$date" "$SAUVEGARDES_FICHIERS/$nom/$date" || die "rangement de la copie impossible"
+  sudo rm -rf "$temp"
+  vert "Copie du $(date_lisible "$date") récupérée"
+  echo "Pour la remettre en place : hostkit restaurer $nom $date"
+}
+
+cmd_destination() {
+  local action="${1:-liste}"; shift || true
+  prerequis
+  shopt -s nullglob
+  case "$action" in
+    liste)     dest_afficher ;;
+    ajouter)   verrou; dest_ajouter "$@" ;;
+    tester)    verrou; dest_tester "${1:-}" ;;
+    site)      verrou; dest_site "$@" ;;
+    defaut)    verrou; dest_defaut "$@" ;;
+    retirer)   verrou; dest_retirer "${1:-}" ;;
+    recuperer) [[ -n "${2:-}" ]] || die "usage : hostkit destination recuperer <destination> <site> [<copie>]"
+               verrou; dest_recuperer "$@" ;;
+    *) die "action inconnue : $action (liste, ajouter, tester, site, defaut, retirer, recuperer)" ;;
+  esac
+}

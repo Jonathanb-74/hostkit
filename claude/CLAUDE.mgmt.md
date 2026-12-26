@@ -18,6 +18,8 @@ Utilise uniquement la commande `hostkit` pour gérer les projets (`projet` est u
 - `hostkit db <nom>` : créer la base MariaDB du projet
 - `hostkit tunnel <nom>` : publier le projet sur https://<nom>@@CF_SUFFIX@@.@@CF_ZONE@@ (protégé par Cloudflare Access)
 - `hostkit tunnel-off <nom>` : retirer la publication
+- `hostkit destination` : copies des données hors du serveur ; `hostkit destination site <nom> <destination>...`
+  choisit où copier un projet, `hostkit sauvegarde <nom>` lance une copie tout de suite
 
 ## Règles
 - Noms de projet : minuscules, chiffres, tirets.
@@ -30,6 +32,7 @@ Utilise uniquement la commande `hostkit` pour gérer les projets (`projet` est u
 - Ne jamais écrire dans /etc/apache2 directement : toujours passer par `hostkit web`.
 - Ne jamais appeler l'API Cloudflare directement ni afficher le contenu de ~/.config/cloudflare/env.
 - Les identifiants MariaDB sont dans ~/.my.cnf : ne jamais les afficher ni les commiter.
+- Ne jamais lire ni afficher le contenu de /etc/hostkit/destinations/ (identifiants et clé de chiffrement).
 - Après `hostkit new`, donne-moi le nom de la session et l'URL affichée.
 
 ## Maintenance du serveur

@@ -527,17 +527,25 @@ sauvegarder() {
   sauvegarder_fichiers "$nom" "$date"
 }
 
+# Sauvegarde locale, puis copie vers les destinations du projet
 cmd_sauvegarde() {
   local f nom echecs=0
   prerequis
-  if [[ "${1:-}" != "--tous" ]]; then valider_nom "${1:-}"; sauvegarder "$1"; return; fi
+  if [[ "${1:-}" != "--tous" ]]; then
+    valider_nom "${1:-}"
+    sauvegarder "$1" && envoyer "$1"
+    return
+  fi
   shopt -s nullglob
   for f in "$CONF_DIR"/*.env; do
     nom=$(basename "$f" .env)
     [[ "$nom" != _* ]] || continue
     a_sauvegarder "$nom" || continue
-    sauvegarder "$nom" || echecs=$((echecs + 1))
+    # En dev, seulement les projets qui ont une destination
+    if [[ "$PROFIL" != "prod" && -z "$(dest_du_site "$nom")" ]]; then continue; fi
+    { sauvegarder "$nom" && envoyer "$nom"; } || echecs=$((echecs + 1))
   done
+  entretenir_destinations || echecs=$((echecs + 1))
   (( echecs == 0 )) || die "$echecs sauvegarde(s) en échec"
 }
 

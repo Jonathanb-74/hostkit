@@ -23,6 +23,8 @@ source "$HOSTKIT_DIR/lib/prod.sh"
 source "$HOSTKIT_DIR/lib/fichiers.sh"
 # shellcheck source=../lib/restauration.sh
 source "$HOSTKIT_DIR/lib/restauration.sh"
+# shellcheck source=../lib/destinations.sh
+source "$HOSTKIT_DIR/lib/destinations.sh"
 # shellcheck source=../lib/page.sh
 source "$HOSTKIT_DIR/lib/page.sh"
 charger_config
@@ -65,6 +67,15 @@ Usage :
   hostkit restaurer <nom>         (liste les sauvegardes)
   hostkit restaurer <nom> <sauvegarde> [--base] [--fichiers]
                                   (remet la base et les fichiers, après confirmation)
+
+Copies hors du serveur (chiffrées) :
+  hostkit destination             (liste les destinations et le dernier envoi de chaque projet)
+  hostkit destination ajouter <nom> sftp --hote <h> --utilisateur <u> --chemin <c> [--port <p>]
+  hostkit destination ajouter <nom> s3 --adresse <https://...> --compartiment <c> [--chemin <c>] [--region <r>]
+  hostkit destination tester|retirer <nom>
+  hostkit destination defaut <nom>...|aucune
+  hostkit destination site <projet> <nom>...|defaut|aucune
+  hostkit destination recuperer <nom> <projet> [<copie>] [--serveur <ancien serveur>]
 
 Profil prod :
   hostkit new <nom> --git <url-https> [--web] [--db] [--php <version>]
@@ -878,6 +889,7 @@ case "$cmd" in
   workers) cmd_workers "$@" ;;
   sauvegarde) cmd_sauvegarde "$@" ;;
   restaurer) cmd_restaurer "$@" ;;
+  destination|destinations) cmd_destination "$@" ;;
   tunnel)  cmd_tunnel "$@" ;;
   info)    cmd_info "$@" || true ;;
   tunnel-off) cmd_tunnel_off "$@" ;;
@@ -888,5 +900,5 @@ case "$cmd" in
 esac
 
 case "$cmd" in
-  new|remove|web|web-off|db|deploy|workers|sauvegarde|restaurer|tunnel|tunnel-off|restart|stop) page_rafraichir ;;
+  new|remove|web|web-off|db|deploy|workers|sauvegarde|restaurer|destination|tunnel|tunnel-off|restart|stop) page_rafraichir ;;
 esac
