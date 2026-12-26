@@ -77,7 +77,8 @@ Copies hors du serveur (chiffrées) :
   hostkit destination tester|retirer <nom>
   hostkit destination defaut <nom>...|aucune
   hostkit destination site <projet> <nom>...|defaut|aucune
-  hostkit destination recuperer <nom> <projet> [<copie>] [--serveur <ancien serveur>]
+  hostkit destination recuperer <nom> [<projet>] [<copie>] [--serveur <serveur>]
+                                 (propose les serveurs, les projets et les copies)
 
 Profil prod :
   hostkit new <nom> --git <url-https> [--web] [--db] [--php <version>]

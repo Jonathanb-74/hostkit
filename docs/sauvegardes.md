@@ -124,22 +124,27 @@ Sont copiés la base, le `.env` et ce que le projet déclare avec `SAUVEGARDER=`
 ## Récupérer une copie
 
 ```bash
-hostkit destination recuperer nas blog                    # liste les copies
-hostkit destination recuperer nas blog 20270115-023412    # la rapporte sur le serveur
-hostkit restaurer blog 20270115-023412                    # la remet en place
+hostkit destination recuperer nas
 ```
+
+hostkit propose les projets, puis les copies : réponds par un numéro. La copie choisie revient sur le serveur,
+sans rien remplacer. hostkit affiche alors la commande `hostkit restaurer` qui la remet en place.
+
+Pour aller plus vite : `hostkit destination recuperer nas blog`.
 
 ### Après la perte du serveur
 
-Sur le nouveau serveur, installe hostkit et les sites, puis ajoute la même destination. Il faut le nom de
-l'ancien serveur et sa clé de chiffrement, que hostkit demande sans l'afficher (en SSH) :
+1. Installe hostkit sur le nouveau serveur et recrée les sites.
+2. Ajoute la même destination (étape 1 de ce guide).
+3. Lance `hostkit destination recuperer nas`, toi-même en SSH.
 
-```bash
-hostkit destination recuperer nas blog --serveur ancien-serveur
-```
+hostkit lit dans la destination les noms des serveurs qui y ont des copies : tu n'as pas à les connaître. Il
+demande ensuite la **clé de chiffrement** de celui que tu choisis, sans l'afficher. C'est la seule chose à avoir
+gardée.
 
-Donne de préférence un autre nom au nouveau serveur. S'il porte le même, replace d'abord l'ancienne clé
-dans `/etc/hostkit/destinations/cle`.
+Donne de préférence un autre nom au nouveau serveur. S'il porte le même, tu peux récupérer les copies de la
+même façon, mais pour en envoyer de nouvelles il faut d'abord remettre l'ancienne clé dans
+`/etc/hostkit/destinations/cle`.
 
 ## À savoir
 

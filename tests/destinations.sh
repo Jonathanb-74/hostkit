@@ -34,11 +34,13 @@ egal "sans choix par défaut" "$(choix a)" ""
 
 if ! command -v restic >/dev/null; then echo "(restic absent : envoi et récupération non vérifiés)"; exit "$echecs"; fi
 
+conf_file() { echo "$CONF_DIR/$1.env"; }
+dest_serveurs() { ls "$T/depot-$1"; }
 # Un dépôt local remplace SFTP et S3 ; sudo est neutralisé
 sudo() { "$@"; }
 valider_nom() { :; }
 DEST_DIR="$T/dest"; DEST_CLE="$DEST_DIR/cle"; mkdir -p "$DEST_DIR"; echo essai > "$DEST_CLE"
-for d in nas s3; do printf 'TYPE=s3\nDEPOT=%s\n' "$T/depot-$d" > "$DEST_DIR/$d.conf"; done
+for d in nas s3; do printf 'TYPE=s3\nDEPOT=%s\n' "$T/depot-$d/$(hostname -s)" > "$DEST_DIR/$d.conf"; done
 en_restic() {
   local d="$1"; shift
   (cd "${RESTIC_DANS:-.}"
@@ -60,10 +62,26 @@ egal "préparation effacée" "$(ls "$T/tampon/envoi")" ""
 echo autre > "$T/autre"
 egal "autre clé refusée" "$( (DEST_CLE="$T/autre"; dest_tester nas) 2>&1 | grep -c 'autre clé' || true)" 1
 egal "copie listée à la bonne date" "$(dest_recuperer s3 b | awk '/^[0-9]/ {print $3}')" "$DATE"
-egal "copie déjà présente : refus" "$( (dest_recuperer s3 b "$DATE") >/dev/null 2>&1 || echo refus)" refus
+egal "copie déjà présente : rien à télécharger" "$(dest_recuperer s3 b "$DATE" </dev/null | grep -c 'déjà sur le serveur' || true)" 1
 mv "$SAUVEGARDES_BASES" "$T/avant-bases"; mv "$SAUVEGARDES_FICHIERS" "$T/avant-fichiers"
 dest_recuperer s3 b "$DATE" >/dev/null || true
 egal "base récupérée" "$(zcat "$SAUVEGARDES_BASES/b/$DATE.sql.gz")" "INSERT 1;"
 egal ".env récupéré" "$(cat "$SAUVEGARDES_BASES/b/$DATE.env")" "A=1"
 egal "fichiers récupérés" "$(diff -r "$T/avant-fichiers" "$SAUVEGARDES_FICHIERS" && echo oui)" oui
+
+# Un ancien serveur, avec une autre clé, dans la même destination
+echo ancienne > "$T/cle-ancienne"
+(cd "$T/avant-fichiers" && export RESTIC_REPOSITORY="$T/depot-nas/ancien" RESTIC_PASSWORD_FILE="$T/cle-ancienne" RESTIC_CACHE_DIR="$T/cache" \
+  && restic init -q && restic backup -q . --tag perdu --time "2027-01-10 02:34:12")
+ecrire_root() { cat > "$2"; }
+recup() { (dest_recuperer nas "$@") </dev/null 2>&1 || true; }
+egal "serveurs proposés" "$(recup | grep -c -e '^  ancien$' -e '(nom de ce serveur)')" 2
+egal "projet absent d'ici : autres serveurs proposés" "$(recup perdu | grep -c '^  ancien$')" 1
+egal "clé demandée" "$(recup perdu --serveur ancien | grep -c 'il faut la clé')" 1
+echo fausse > "$DEST_DIR/cle-ancien"
+egal "mauvaise clé refusée" "$(recup perdu --serveur ancien | grep -c "n'ouvre pas")" 1
+egal "mauvaise clé non gardée" "$([[ -e "$DEST_DIR/cle-ancien" ]] || echo non)" non
+cp "$T/cle-ancienne" "$DEST_DIR/cle-ancien"
+egal "projets de l'ancien serveur" "$(recup --serveur ancien | grep -c '^  perdu .*10/01/2027 02:34')" 1
+egal "copies de l'ancien serveur" "$(recup perdu --serveur ancien | awk '/^[0-9]/ {print $3}')" "20270110-023412"
 exit "$echecs"

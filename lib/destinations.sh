@@ -332,46 +332,171 @@ entretenir_destinations() {
 }
 
 # --------------------------------------------------------------- récupération --
-# Rapatrie une copie parmi les sauvegardes locales ; 'hostkit restaurer' fait le reste.
-dest_recuperer() {
-  local d="${1:-}" nom="${2:-}" date="" serveur="" liste id temp cle="" RESTIC_DEPOT="" RESTIC_CLE=""
-  exiger_dest "$d"; valider_nom "$nom"; shift 2
-  while (( $# )); do
-    case "$1" in
-      --serveur) serveur="${2:-}"; [[ "$serveur" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] || die "--serveur attend le nom de l'ancien serveur"; shift 2 ;;
-      -*) die "option inconnue : $1" ;;
-      *)  date="$1"; shift ;;
-    esac
+# Serveurs qui ont des copies dans une destination, un par ligne
+# shellcheck disable=SC2016
+dest_serveurs() {
+  sudo bash -c '
+    set -euo pipefail
+    dir=$1 d=$2
+    lire() { sed -n "s/^$1=//p" "$dir/$d.conf" | tail -n 1; }
+    depot=$(lire DEPOT); base=${depot%/*}
+    if [ "$(lire TYPE)" = sftp ]; then
+      base=${base#sftp:}; code=0
+      sortie=$(echo "ls -1 ${base#*:}/*/config" | sftp -q -b - -P "$(lire PORT)" -i "$dir/${d}_ed25519" -o IdentitiesOnly=yes \
+        -o LogLevel=ERROR -o ConnectTimeout=20 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$dir/known_hosts" \
+        "${base%%:*}" 2>&1) || code=$?
+      if [ "$code" != 0 ] && ! grep -q "not found" <<< "$sortie"; then echo "$sortie" >&2; exit 1; fi
+      sed -n "/^sftp>/d; s#^.*/\([^/]*\)/config\$#\1#p" <<< "$sortie"
+    else
+      base=${base#s3:}; hote=$(cut -d/ -f1-3 <<< "$base"); seau=$(cut -d/ -f4 <<< "$base"); chemin=$(cut -s -d/ -f5- <<< "$base")
+      region=$(lire REGION); prefixe=${chemin:+$chemin/}
+      sortie=$(printf "user = \"%s:%s\"\n" "$(lire CLE_ACCES)" "$(lire CLE_SECRETE)" \
+        | curl --config - -sS --fail --max-time 60 --aws-sigv4 "aws:amz:${region:-us-east-1}:s3" \
+          "$hote/$seau?delimiter=%2F&list-type=2&prefix=${prefixe//\//%2F}")
+      { grep -oE "<CommonPrefixes>[^C]*<Prefix>[^<]+" <<< "$(tr -d "\n" <<< "$sortie" | sed "s/<CommonPrefixes>/\n&/g")" || true; } \
+        | sed "s#.*<Prefix>##; s#/\$##; s#.*/##"
+    fi' bash "$DEST_DIR" "$1" | { grep -E '^[A-Za-z0-9][A-Za-z0-9-]*$' || true; } | sort -u
+}
+
+# choisir <question> <ligne>... : numéro choisi dans CHOIX (à partir de 0). Entrée seule : abandon.
+choisir() {
+  local question="$1" i=0 rep l; shift
+  echo >&2
+  for l in "$@"; do i=$((i + 1)); printf '  %2d. %s\n' "$i" "$l" >&2; done
+  echo >&2
+  while true; do
+    read -r -p "$question (1 à $#, Entrée pour abandonner) : " rep || rep=""
+    [[ -n "$rep" ]] || die "abandonné, rien n'a été modifié"
+    if [[ "$rep" =~ ^[0-9]{1,4}$ ]] && (( 10#$rep >= 1 && 10#$rep <= $# )); then CHOIX=$((10#$rep - 1)); return 0; fi
+    rouge "Réponse invalide : '$rep'"
   done
-  [[ -z "$date" || "$date" =~ $FORMAT_DATE ]] || die "copie invalide : '$date'"
-  if [[ -n "$serveur" ]]; then
-    # Reprise après la perte d'un serveur : son dépôt, et sa clé de chiffrement
-    RESTIC_DEPOT=$(dest_lire "$d" DEPOT); RESTIC_DEPOT="${RESTIC_DEPOT%/*}/$serveur"
-    RESTIC_CLE="$DEST_DIR/cle-$serveur"
+}
+
+# Ouvre le dépôt d'un autre serveur (ou d'un ancien serveur du même nom) : demande sa clé au besoin.
+# Une clé qui n'ouvre rien n'est pas gardée.
+ouvrir_serveur() {
+  local d="$1" serveur="$2" cle code
+  RESTIC_DEPOT=$(dest_lire "$d" DEPOT); RESTIC_DEPOT="${RESTIC_DEPOT%/*}/$serveur"
+  RESTIC_CLE="$DEST_DIR/cle-$serveur"
+  for _ in 1 2 3; do
     if ! sudo test -s "$RESTIC_CLE"; then
-      [[ -t 0 ]] || die "place d'abord la clé de l'ancien serveur, en SSH : sudo nano $RESTIC_CLE"
+      [[ -t 0 ]] || die "il faut la clé de chiffrement de '$serveur'. Lance cette commande toi-même en SSH : elle te sera demandée."
       read -r -s -p "Clé de chiffrement de '$serveur' (rien ne s'affiche) : " cle; echo
+      [[ -n "$cle" ]] || die "abandonné, rien n'a été modifié"
       printf '%s\n' "$cle" | ecrire_root 600 "$RESTIC_CLE"
     fi
+    code=0; controler_dest "$d" || code=$?
+    case "$code" in
+      0)  return 0 ;;
+      12) rouge "Cette clé n'ouvre pas les copies de '$serveur'"; sudo rm -f "$RESTIC_CLE" ;;
+      10) sudo rm -f "$RESTIC_CLE"; die "aucune copie du serveur '$serveur' dans '$d'" ;;
+      *)  rouge "$DEST_ERREUR"; die "destination '$d' inutilisable" ;;
+    esac
+    [[ -t 0 ]] || break
+  done
+  die "clé de chiffrement refusée"
+}
+
+# Copies du dépôt ouvert : <identifiant> <projet> <date>, la plus récente d'abord
+dest_copies() {
+  en_restic "$1" snapshots --json </dev/null \
+    | jq -r '.[] | [.short_id, (.tags[0] // ""), (.time | gsub("[-+T:]"; "") | .[0:14])] | @tsv' \
+    | sed -E 's/\t([0-9]{8})([0-9]{6})$/\t\1-\2/' | sort -t$'\t' -k3,3r
+}
+
+# Rapatrie une copie parmi les sauvegardes locales ; 'hostkit restaurer' fait le reste.
+# Ce qui n'est pas précisé (serveur, projet, copie) est proposé dans une liste.
+dest_recuperer() {
+  local d="${1:-}" nom="" date="" serveur="" moi code=0 copies="" liste id temp noms=() lignes=() dates=() n
+  local RESTIC_DEPOT="" RESTIC_CLE="" CHOIX=0
+  exiger_dest "$d"; shift; moi=$(hostname -s)
+  while (( $# )); do
+    case "$1" in
+      --serveur) serveur="${2:-}"; [[ "$serveur" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] || die "--serveur attend un nom de serveur"; shift 2 ;;
+      -*) die "option inconnue : $1" ;;
+      *)  if [[ -z "$nom" ]]; then nom="$1"; else date="$1"; fi; shift ;;
+    esac
+  done
+  [[ -z "$nom" ]] || valider_nom "$nom"
+  [[ -z "$date" || "$date" =~ $FORMAT_DATE ]] || die "copie invalide : '$date'"
+
+  # 1. Le serveur : celui-ci s'il a des copies du projet demandé, sinon au choix
+  if [[ -z "$serveur" && -n "$nom" ]]; then
+    controler_dest "$d" || code=$?
+    if (( code == 0 )); then
+      copies=$(dest_copies "$d") || die "lecture de '$d' impossible"
+      if awk -F'\t' -v n="$nom" '$2 == n {f = 1} END {exit !f}' <<< "$copies"; then serveur="$moi"; fi
+    elif (( code != 10 && code != 12 )); then
+      rouge "$DEST_ERREUR"; die "destination '$d' inutilisable"
+    fi
   fi
-  controler_dest "$d" || case $? in
-    10) die "aucune copie${serveur:+ du serveur '$serveur'} dans '$d'" ;;
-    12) die "cette clé de chiffrement n'ouvre pas les copies${serveur:+ de '$serveur' : corrige $RESTIC_CLE (sudo nano)}" ;;
-    *)  rouge "$DEST_ERREUR"; die "destination '$d' inutilisable" ;;
-  esac
-  liste=$(en_restic "$d" snapshots --json --tag "$nom" | jq -r '.[] | [.short_id, (.time | gsub("[-+T:]"; "") | .[0:14])] | @tsv' \
-    | sed -E 's/\t([0-9]{8})([0-9]{6})$/\t\1-\2/' | sort -k2,2r) || die "lecture de '$d' impossible"
-  [[ -n "$liste" ]] || die "aucune copie de '$nom' dans '$d'"
+  if [[ -z "$serveur" ]]; then
+    liste=$(dest_serveurs "$d") || die "lecture de '$d' impossible"
+    [[ -n "$liste" ]] || die "aucune copie dans '$d'"
+    mapfile -t noms <<< "$liste"
+    if (( ${#noms[@]} > 1 )) || [[ "${noms[0]}" != "$moi" ]]; then
+      for n in "${noms[@]}"; do lignes+=("$n$([[ "$n" != "$moi" ]] || echo ' (nom de ce serveur)')"); done
+      if [[ ! -t 0 ]]; then
+        echo "Serveurs qui ont des copies dans '$d' :"; printf '  %s\n' "${lignes[@]}"
+        echo; echo "Ensuite : hostkit destination recuperer $d ${nom:+$nom }--serveur <nom>"
+        return 0
+      fi
+      echo "Serveurs qui ont des copies dans '$d' :"
+      choisir "Quel serveur" "${lignes[@]}"
+    fi
+    serveur="${noms[CHOIX]}"; copies=""
+  fi
+
+  # 2. L'ouvrir : avec la clé d'ici pour ses propres copies, sinon avec celle de l'autre serveur
+  if [[ -z "$copies" ]]; then
+    code=0
+    if [[ "$serveur" == "$moi" ]]; then controler_dest "$d" || code=$?; else code=12; fi
+    case "$code" in
+      0)  ;;
+      12) ouvrir_serveur "$d" "$serveur" ;;
+      10) die "aucune copie de ce serveur dans '$d'" ;;
+      *)  rouge "$DEST_ERREUR"; die "destination '$d' inutilisable" ;;
+    esac
+    copies=$(dest_copies "$d") || die "lecture de '$d' impossible"
+  fi
+  [[ -n "$copies" ]] || die "aucune copie du serveur '$serveur' dans '$d'"
+  local suite=""; [[ "$serveur" == "$moi" ]] || suite=" --serveur $serveur"
+
+  # 3. Le projet
+  if [[ -z "$nom" ]]; then
+    lignes=()
+    mapfile -t noms < <(cut -f2 <<< "$copies" | grep -E '^[a-z0-9][a-z0-9-]{0,39}$' | sort -u)
+    for n in "${noms[@]}"; do
+      lignes+=("$(printf '%-24s dernière copie : %s' "$n" "$(date_lisible "$(awk -F'\t' -v n="$n" '$2 == n {print $3; exit}' <<< "$copies")")")")
+    done
+    echo "Projets copiés par '$serveur' :"
+    if [[ ! -t 0 ]]; then
+      printf '  %s\n' "${lignes[@]}"; echo; echo "Ensuite : hostkit destination recuperer $d <projet>$suite"; return 0
+    fi
+    choisir "Quel projet" "${lignes[@]}"; nom="${noms[CHOIX]}"; valider_nom "$nom"
+  fi
+  liste=$(awk -F'\t' -v n="$nom" '$2 == n {print $1 "\t" $3}' <<< "$copies")
+  [[ -n "$liste" ]] || die "aucune copie de '$nom' par '$serveur' dans '$d'"
+
+  # 4. La copie
   if [[ -z "$date" ]]; then
-    printf '%-18s %s\n' DATE COPIE
-    while IFS=$'\t' read -r id date; do printf '%-18s %s\n' "$(date_lisible "$date")" "$date"; done <<< "$liste"
-    echo; echo "Pour en rapatrier une : hostkit destination recuperer $d $nom <COPIE>${serveur:+ --serveur $serveur}"
-    return 0
+    mapfile -t dates < <(cut -f2 <<< "$liste")
+    if [[ ! -t 0 ]]; then
+      printf '%-18s %s\n' DATE COPIE
+      for n in "${dates[@]}"; do printf '%-18s %s\n' "$(date_lisible "$n")" "$n"; done
+      echo; echo "Pour en rapatrier une : hostkit destination recuperer $d $nom <COPIE>$suite"
+      return 0
+    fi
+    lignes=(); for n in "${dates[@]}"; do lignes+=("$(date_lisible "$n")"); done
+    echo "Copies de '$nom' :"
+    choisir "Quelle copie" "${lignes[@]}"; date="${dates[CHOIX]}"
   fi
-  id=$(awk -v d="$date" '$2 == d {print $1; exit}' <<< "$liste")
+  id=$(awk -F'\t' -v d="$date" '$2 == d {print $1; exit}' <<< "$liste")
   [[ -n "$id" ]] || die "copie introuvable : $date"
   if sudo test -e "$SAUVEGARDES_BASES/$nom/$date.sql.gz" || sudo test -e "$SAUVEGARDES_FICHIERS/$nom/$date"; then
-    die "cette sauvegarde est déjà sur le serveur : hostkit restaurer $nom $date"
+    vert "Cette copie est déjà sur le serveur, rien à télécharger"
+    echo "Pour la remettre en place : hostkit restaurer $nom $date"
+    return 0
   fi
 
   temp="/var/backups/hostkit/reception/$nom"
@@ -387,6 +512,7 @@ dest_recuperer() {
     bash "$temp" "$SAUVEGARDES_BASES/$nom/$date" "$SAUVEGARDES_FICHIERS/$nom/$date" || die "rangement de la copie impossible"
   sudo rm -rf "$temp"
   vert "Copie du $(date_lisible "$date") récupérée"
+  [[ -f "$(conf_file "$nom")" ]] || echo "Le projet '$nom' n'existe pas encore ici : crée-le d'abord (hostkit new $nom ...)."
   echo "Pour la remettre en place : hostkit restaurer $nom $date"
 }
 
@@ -401,8 +527,7 @@ cmd_destination() {
     site)      verrou; dest_site "$@" ;;
     defaut)    verrou; dest_defaut "$@" ;;
     retirer)   verrou; dest_retirer "${1:-}" ;;
-    recuperer) [[ -n "${2:-}" ]] || die "usage : hostkit destination recuperer <destination> <site> [<copie>]"
-               verrou; dest_recuperer "$@" ;;
+    recuperer) verrou; dest_recuperer "$@" ;;
     *) die "action inconnue : $action (liste, ajouter, tester, site, defaut, retirer, recuperer)" ;;
   esac
 }
