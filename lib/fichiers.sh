@@ -125,7 +125,7 @@ sauvegarder_fichiers() {
   # Mêmes droits que l'original, pour pouvoir tout remettre tel quel. Personne d'autre que root ne
   # peut lire la copie : le dossier parent lui est réservé.
   sudo chown --reference="$source" "$dest.partiel" && sudo chmod --reference="$source" "$dest.partiel" || return 1
-  sudo mv "$dest.partiel" "$dest" || return 1
+  sudo mv -T "$dest.partiel" "$dest" || return 1
 
   # Anciennes copies, d'après leur nom (la date des fichiers est celle d'origine). La dernière reste toujours.
   limite=$(date -d "-$SAUVEGARDE_JOURS days" +%Y%m%d-%H%M%S)

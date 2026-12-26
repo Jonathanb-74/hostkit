@@ -527,6 +527,8 @@ fiche_projet() {
 # sauvegarder <nom> : base compressée, .env et fichiers déclarés, lisibles par root seulement
 sauvegarder() {
   local nom="$1" base dossier env date; date=$(date +%Y%m%d-%H%M%S)
+  # Deux sauvegardes dans la même seconde auraient le même nom
+  while copie_locale "$nom" "$date"; do sleep 1; date=$(date +%Y%m%d-%H%M%S); done
   # shellcheck disable=SC2034  # lu par hostkit restaurer
   S_DATE="$date"
   a_sauvegarder "$nom" || { rouge "'$nom' n'a ni base ni fichiers à sauvegarder"; return 1; }
