@@ -132,23 +132,48 @@ sans rien remplacer. hostkit affiche alors la commande `hostkit restaurer` qui l
 
 Pour aller plus vite : `hostkit destination recuperer nas blog`.
 
-### Après la perte du serveur
+## Tout reconstruire après la perte du serveur
 
-1. Installe hostkit sur le nouveau serveur et recrée les sites.
+Sur un serveur de production, chaque copie contient aussi la fiche du site : son dépôt GitHub, sa version de PHP,
+ses noms de domaine et ses tâches de fond. hostkit peut donc réinstaller les sites tout seul.
+
+1. Installe hostkit sur le nouveau serveur, avec le même fuseau horaire que l'ancien.
 2. Ajoute la même destination (étape 1 de ce guide).
-3. Lance `hostkit destination recuperer nas`, toi-même en SSH.
+3. Lance, toi-même en SSH :
 
-hostkit lit dans la destination les noms des serveurs qui y ont des copies : tu n'as pas à les connaître. Il
-demande ensuite la **clé de chiffrement** de celui que tu choisis, sans l'afficher. C'est la seule chose à avoir
-gardée.
+```bash
+hostkit destination reconstruire nas
+```
 
-Donne de préférence un autre nom au nouveau serveur. S'il porte le même, tu peux récupérer les copies de la
-même façon, mais pour en envoyer de nouvelles il faut d'abord remettre l'ancienne clé dans
-`/etc/hostkit/destinations/cle`.
+hostkit propose les serveurs qui ont des copies, puis leurs sites : un seul, ou tous. Pour chacun, il recrée le
+site, reprend le code sur GitHub et remet le `.env`, la base et les fichiers de la dernière copie. Un site déjà
+présent n'est jamais touché.
+
+**Il te demandera :**
+
+- la **clé de chiffrement** de l'ancien serveur : c'est la seule chose à avoir gardée ;
+- si l'ancien serveur est bien arrêté. Sinon, les tâches de fond ne sont pas lancées, pour ne pas envoyer des
+  mails en double ;
+- pour chaque dépôt privé, d'ajouter une clé de déploiement sur GitHub. Il l'affiche et attend.
+
+**Il te reste ensuite à :**
+
+- ouvrir chaque site pour le vérifier ;
+- le publier : hostkit rappelle l'adresse et la commande `hostkit tunnel` ;
+- choisir les destinations de sauvegarde du nouveau serveur.
+
+Si un site échoue, les autres continuent. Corrige, puis relance la même commande : elle reprend ce site du début.
+Pour partir d'une copie plus ancienne : `hostkit destination reconstruire nas blog --copie 20270115-023412`.
+
+Donne de préférence un autre nom au nouveau serveur. S'il porte le même, la reconstruction marche aussi, mais
+pour envoyer de nouvelles copies il faut d'abord remettre l'ancienne clé dans `/etc/hostkit/destinations/cle`.
+
+Sur un serveur de développement, recrée le projet avec `hostkit new`, puis récupère ses données comme ci-dessus.
 
 ## À savoir
 
 - Le serveur peut effacer ses propres copies, donc un pirate qui le contrôle aussi. Active en plus les
   instantanés du NAS, ou la conservation des versions du stockage S3.
 - `hostkit destination retirer nas` n'efface pas les copies déjà envoyées.
-- Essaie une récupération de temps en temps : c'est la seule vraie vérification.
+- Essaie une reconstruction de temps en temps sur une machine de test, en répondant que l'ancien serveur n'est
+  pas arrêté : c'est la seule vraie vérification.

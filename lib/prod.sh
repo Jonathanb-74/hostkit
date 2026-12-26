@@ -127,7 +127,7 @@ cloner_site() {
       echo "1. Ouvre ${url%.git}/settings/keys/new"
       echo "2. Colle cette clé, sans cocher l'accès en écriture :"
       echo; echo "   $cle"; echo
-      echo "3. Relance la même commande."
+      [[ -n "${CLE_ATTENDUE:-}" ]] || echo "3. Relance la même commande."
       exit 3
     fi
     url="$ssh_url"
@@ -380,6 +380,8 @@ cmd_deploy() {
   done
   prerequis; exiger_site "$nom"; verrou
   deployer "$nom" "$verifier" "$force" "$vers"
+  # Reconstruction interrompue puis terminée ici : la reprendre plus tard écraserait des données vivantes
+  if (( ! verifier )) && [[ -n "$(conf_get "$nom" RECONSTRUCTION)" ]]; then conf_set "$nom" RECONSTRUCTION ""; fi
 }
 
 # Commande Laravel ponctuelle, sous le compte et avec le PHP du site
@@ -459,8 +461,14 @@ redemarrer_programmes() {
 }
 
 cmd_workers() {
-  local nom="${1:-}" t tmp f dossier compte php port modele journal script; shift || true
+  local nom="${1:-}"; shift || true
   valider_nom "$nom"; prerequis; verrou
+  installer_taches "$nom" "$@"
+}
+
+# installer_taches <nom> <tâche>...
+installer_taches() {
+  local nom="$1" t tmp f dossier compte php port modele journal script; shift
   (( $# )) || die "indique les tâches : scheduler, worker, reverb, demon:<script.php>, ou - pour tout retirer"
   f=$(fichier_programmes "$nom"); dossier=$(dossier_projet "$nom")
   if [[ "$1" == "-" ]]; then
@@ -499,7 +507,22 @@ cmd_workers() {
 }
 
 # -------------------------------------------------------------- sauvegardes --
-a_sauvegarder() { [[ -n "$(conf_get "$1" DB)" || -n "$(chemins_declares "$1" 2>/dev/null)" ]]; }
+# Un site de prod a toujours au moins sa fiche et son .env à sauvegarder
+a_sauvegarder() {
+  [[ -n "$(conf_get "$1" DB)" || -n "$(chemins_declares "$1" 2>/dev/null)" ]] \
+    || { est_site "$1" && tester "$1" -d "$(dossier_projet "$1")/.git"; }
+}
+
+# Ce qu'il faut pour réinstaller un projet ailleurs. Aucun mot de passe.
+fiche_projet() {
+  local nom="$1" depot cle
+  depot=$(conf_get "$nom" GIT)
+  [[ -n "$depot" ]] || depot=$(lien_depot "$(git -C "$(dossier_projet "$nom")" remote get-url origin 2>/dev/null || true)")
+  printf 'PROFIL=%s\nGIT=%s\n' "$PROFIL" "$depot"
+  for cle in PHP DB WEB WEB_ROOT WEB_ALIASES WEB_WS_PROXY TUNNEL; do printf '%s=%s\n' "$cle" "$(conf_get "$nom" "$cle")"; done
+  printf 'TACHES=%s\nVERSION=%s\n' "$(taches_installees "$nom" | paste -sd' ')" \
+    "$(en_site "$nom" git rev-parse HEAD 2>/dev/null || true)"
+}
 
 # sauvegarder <nom> : base compressée, .env et fichiers déclarés, lisibles par root seulement
 sauvegarder() {
@@ -523,6 +546,7 @@ sauvegarder() {
   if tester "$nom" -f "$env"; then
     sudo install -m 600 "$env" "$dossier/$date.env" || return 1
   fi
+  fiche_projet "$nom" | ecrire_root 600 "$dossier/$date.fiche" || return 1
   sudo find "$dossier" -type f -mtime "+$SAUVEGARDE_JOURS" -delete || return 1
   sauvegarder_fichiers "$nom" "$date"
 }

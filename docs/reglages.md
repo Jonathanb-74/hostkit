@@ -83,6 +83,7 @@ tests/page.sh
 tests/fichiers.sh
 tests/destinations.sh
 tests/alertes.sh
+tests/reconstruction.sh
 tests/apache.sh
 tests/cloudflare.sh
 ```

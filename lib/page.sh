@@ -98,7 +98,7 @@ etat_projet() {
     declares=$(chemins_presents "$nom")
     oubliees=$(en_cache "oubliees-$nom-${commit:-aucun}" 3600 donnees_oubliees "$nom")
     # { "nas": date du dernier envoi, ou null }
-    if [[ -n "$declares$(conf_get "$nom" DB)" ]]; then
+    if a_sauvegarder "$nom"; then
       envois=$(dest_du_site "$nom" | while IFS= read -r d; do
           printf '%s\t%s\n' "$d" "$(cat "$DEST_ETAT/$nom.$d" 2>/dev/null || true)"
         done | jq -Rnc '[inputs | split("\t") | {key:.[0], value:(.[1] | tonumber? // null)}] | from_entries')

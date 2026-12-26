@@ -278,10 +278,11 @@ declare -gA DEST_PANNES=()
 
 # envoyer <site> : copie sa dernière sauvegarde locale vers chacune de ses destinations
 envoyer() {
-  local nom="$1" d date_base date_fichiers date temp="/var/backups/hostkit/envoi/$1" echecs=0 sortie
+  local nom="$1" d date_base date_fichiers date_fiche date temp="/var/backups/hostkit/envoi/$1" echecs=0 sortie
   [[ -n "$(dest_du_site "$nom")" ]] || return 0
   date_base=$(dates_bases "$nom" | head -n 1); date_fichiers=$(dates_fichiers "$nom" | head -n 1)
-  date=$(printf '%s\n%s\n' "$date_base" "$date_fichiers" | sort | tail -n 1)
+  date_fiche=$(dates_fiches "$nom" | head -n 1)
+  date=$(printf '%s\n%s\n%s\n' "$date_base" "$date_fichiers" "$date_fiche" | sort | tail -n 1)
   [[ -n "$date" ]] || return 0
 
   # Chemins toujours identiques d'un envoi à l'autre, et base non compressée : restic ne transmet
@@ -292,6 +293,9 @@ envoyer() {
     sudo bash -c 'set -euo pipefail; umask 077; zcat "$1.sql.gz" > "$2/base.sql"; [ ! -f "$1.env" ] || cp "$1.env" "$2/env"' \
       bash "$SAUVEGARDES_BASES/$nom/$date_base" "$temp" || { sudo rm -rf "$temp"; rouge "préparation de l'envoi impossible"; return 1; }
   elif d=$(sudo find "$SAUVEGARDES_BASES/$nom" -name '*.env' 2>/dev/null | sort | tail -n 1) && [[ -n "$d" ]]; then sudo cp "$d" "$temp/env"; fi
+  if [[ -n "$date_fiche" ]]; then
+    sudo cp "$SAUVEGARDES_BASES/$nom/$date_fiche.fiche" "$temp/fiche" || { sudo rm -rf "$temp"; rouge "préparation de l'envoi impossible"; return 1; }
+  fi
   if [[ -n "$date_fichiers" ]]; then sudo cp -al "$SAUVEGARDES_FICHIERS/$nom/$date_fichiers" "$temp/fichiers" || { sudo rm -rf "$temp"; rouge "préparation de l'envoi impossible"; return 1; }; fi
 
   mkdir -p "$DEST_ETAT"
@@ -404,23 +408,15 @@ dest_copies() {
     | sed -E 's/\t([0-9]{8})([0-9]{6})$/\t\1-\2/' | sort -t$'\t' -k3,3r
 }
 
-# Rapatrie une copie parmi les sauvegardes locales ; 'hostkit restaurer' fait le reste.
-# Ce qui n'est pas précisé (serveur, projet, copie) est proposé dans une liste.
-dest_recuperer() {
-  local d="${1:-}" nom="" date="" serveur="" moi code=0 copies="" liste id temp noms=() lignes=() dates=() n
-  local RESTIC_DEPOT="" RESTIC_CLE="" CHOIX=0
-  exiger_dest "$d"; shift; moi=$(hostname -s)
-  while (( $# )); do
-    case "$1" in
-      --serveur) serveur="${2:-}"; [[ "$serveur" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] || die "--serveur attend un nom de serveur"; shift 2 ;;
-      -*) die "option inconnue : $1" ;;
-      *)  if [[ -z "$nom" ]]; then nom="$1"; else date="$1"; fi; shift ;;
-    esac
-  done
-  [[ -z "$nom" ]] || valider_nom "$nom"
-  [[ -z "$date" || "$date" =~ $FORMAT_DATE ]] || die "copie invalide : '$date'"
+# Choisit le serveur et ouvre ses copies. Utilise et remplit les variables de l'appelant :
+# d, nom, serveur, moi, copies, suite, RESTIC_DEPOT, RESTIC_CLE, CHOIX. Échoue après avoir affiché la
+# liste, quand personne n'est là pour choisir.
+dest_ouvrir() {
+  local commande="$1" code=0 liste noms=() lignes=() n
+  moi=$(hostname -s)
+  [[ -z "$serveur" || "$serveur" =~ ^[A-Za-z0-9][A-Za-z0-9-]*$ ]] || die "--serveur attend un nom de serveur"
 
-  # 1. Le serveur : celui-ci s'il a des copies du projet demandé, sinon au choix
+  # 1. Celui-ci s'il a des copies du projet demandé, sinon au choix
   if [[ -z "$serveur" && -n "$nom" ]]; then
     controler_dest "$d" || code=$?
     if (( code == 0 )); then
@@ -436,12 +432,12 @@ dest_recuperer() {
     mapfile -t noms <<< "$liste"
     if (( ${#noms[@]} > 1 )) || [[ "${noms[0]}" != "$moi" ]]; then
       for n in "${noms[@]}"; do lignes+=("$n$([[ "$n" != "$moi" ]] || echo ' (nom de ce serveur)')"); done
-      if [[ ! -t 0 ]]; then
-        echo "Serveurs qui ont des copies dans '$d' :"; printf '  %s\n' "${lignes[@]}"
-        echo; echo "Ensuite : hostkit destination recuperer $d ${nom:+$nom }--serveur <nom>"
-        return 0
-      fi
       echo "Serveurs qui ont des copies dans '$d' :"
+      if [[ ! -t 0 ]]; then
+        printf '  %s\n' "${lignes[@]}"
+        echo; echo "Ensuite : hostkit destination $commande $d ${nom:+$nom }--serveur <nom>"
+        return 1
+      fi
       choisir "Quel serveur" "${lignes[@]}"
     fi
     serveur="${noms[CHOIX]}"; copies=""
@@ -460,9 +456,50 @@ dest_recuperer() {
     copies=$(dest_copies "$d") || die "lecture de '$d' impossible"
   fi
   [[ -n "$copies" ]] || die "aucune copie du serveur '$serveur' dans '$d'"
-  local suite=""; [[ "$serveur" == "$moi" ]] || suite=" --serveur $serveur"
+  suite=""; [[ "$serveur" == "$moi" ]] || suite=" --serveur $serveur"
+}
 
-  # 3. Le projet
+# copie_locale <projet> <date> : cette sauvegarde est-elle déjà sur le serveur ?
+copie_locale() {
+  sudo test -e "$SAUVEGARDES_BASES/$1/$2.sql.gz" || sudo test -e "$SAUVEGARDES_FICHIERS/$1/$2" || sudo test -e "$SAUVEGARDES_BASES/$1/$2.fiche"
+}
+
+# telecharger_copie <destination> <identifiant> <projet> <date> : la range parmi les sauvegardes locales
+telecharger_copie() {
+  local d="$1" id="$2" nom="$3" date="$4" temp="/var/backups/hostkit/reception/$3"
+  sudo rm -rf "$temp"; sudo install -d -m 700 /var/backups/hostkit/reception "$temp"
+  info "Téléchargement et vérification"
+  en_restic "$d" restore "$id" --quiet --verify --target "$temp" </dev/null >/dev/null || { sudo rm -rf "$temp"; die "récupération impossible"; }
+  sudo install -d -m 700 "$SAUVEGARDES_BASES/$nom" "$SAUVEGARDES_FICHIERS" "$SAUVEGARDES_FICHIERS/$nom"
+  # shellcheck disable=SC2016
+  sudo bash -c 'set -euo pipefail; umask 077
+    if [ -f "$1/env" ]; then cp "$1/env" "$2.env"; fi
+    if [ -f "$1/fiche" ]; then cp "$1/fiche" "$2.fiche"; fi
+    if [ -d "$1/fichiers" ]; then mv "$1/fichiers" "$3"; fi
+    if [ -f "$1/base.sql" ]; then gzip < "$1/base.sql" > "$2.partiel"; mv "$2.partiel" "$2.sql.gz"; fi' \
+    bash "$temp" "$SAUVEGARDES_BASES/$nom/$date" "$SAUVEGARDES_FICHIERS/$nom/$date" || die "rangement de la copie impossible"
+  sudo rm -rf "$temp"
+  vert "Copie du $(date_lisible "$date") récupérée"
+}
+
+# Rapatrie une copie parmi les sauvegardes locales ; 'hostkit restaurer' fait le reste.
+# Ce qui n'est pas précisé (serveur, projet, copie) est proposé dans une liste.
+dest_recuperer() {
+  local d="${1:-}" nom="" date="" serveur="" moi="" copies="" suite="" liste id noms=() lignes=() dates=() n
+  local RESTIC_DEPOT="" RESTIC_CLE="" CHOIX=0
+  exiger_dest "$d"; shift
+  while (( $# )); do
+    case "$1" in
+      --serveur) serveur="${2:-}"; [[ -n "$serveur" ]] || die "--serveur attend un nom de serveur"; shift 2 ;;
+      -*) die "option inconnue : $1" ;;
+      *)  if [[ -z "$nom" ]]; then nom="$1"; else date="$1"; fi; shift ;;
+    esac
+  done
+  [[ -z "$nom" ]] || valider_nom "$nom"
+  [[ -z "$date" || "$date" =~ $FORMAT_DATE ]] || die "copie invalide : '$date'"
+  dest_ouvrir recuperer || return 0
+
+  # Le projet
   if [[ -z "$nom" ]]; then
     lignes=()
     mapfile -t noms < <(cut -f2 <<< "$copies" | grep -E '^[a-z0-9][a-z0-9-]{0,39}$' | sort -u)
@@ -478,7 +515,7 @@ dest_recuperer() {
   liste=$(awk -F'\t' -v n="$nom" '$2 == n {print $1 "\t" $3}' <<< "$copies")
   [[ -n "$liste" ]] || die "aucune copie de '$nom' par '$serveur' dans '$d'"
 
-  # 4. La copie
+  # La copie
   if [[ -z "$date" ]]; then
     mapfile -t dates < <(cut -f2 <<< "$liste")
     if [[ ! -t 0 ]]; then
@@ -493,26 +530,18 @@ dest_recuperer() {
   fi
   id=$(awk -F'\t' -v d="$date" '$2 == d {print $1; exit}' <<< "$liste")
   [[ -n "$id" ]] || die "copie introuvable : $date"
-  if sudo test -e "$SAUVEGARDES_BASES/$nom/$date.sql.gz" || sudo test -e "$SAUVEGARDES_FICHIERS/$nom/$date"; then
+  if copie_locale "$nom" "$date"; then
     vert "Cette copie est déjà sur le serveur, rien à télécharger"
     echo "Pour la remettre en place : hostkit restaurer $nom $date"
     return 0
   fi
 
-  temp="/var/backups/hostkit/reception/$nom"
-  sudo rm -rf "$temp"; sudo install -d -m 700 /var/backups/hostkit/reception "$temp"
-  info "Téléchargement et vérification"
-  en_restic "$d" restore "$id" --quiet --verify --target "$temp" >/dev/null || { sudo rm -rf "$temp"; die "récupération impossible"; }
-  sudo install -d -m 700 "$SAUVEGARDES_BASES/$nom" "$SAUVEGARDES_FICHIERS" "$SAUVEGARDES_FICHIERS/$nom"
-  # shellcheck disable=SC2016
-  sudo bash -c 'set -euo pipefail; umask 077
-    if [ -f "$1/base.sql" ]; then gzip < "$1/base.sql" > "$2.sql.gz"; fi
-    if [ -f "$1/env" ]; then cp "$1/env" "$2.env"; fi
-    if [ -d "$1/fichiers" ]; then mv "$1/fichiers" "$3"; fi' \
-    bash "$temp" "$SAUVEGARDES_BASES/$nom/$date" "$SAUVEGARDES_FICHIERS/$nom/$date" || die "rangement de la copie impossible"
-  sudo rm -rf "$temp"
-  vert "Copie du $(date_lisible "$date") récupérée"
-  [[ -f "$(conf_file "$nom")" ]] || echo "Le projet '$nom' n'existe pas encore ici : crée-le d'abord (hostkit new $nom ...)."
+  telecharger_copie "$d" "$id" "$nom" "$date"
+  if [[ ! -f "$(conf_file "$nom")" ]]; then
+    echo "Le projet '$nom' n'est pas installé ici. Pour le réinstaller avec ses données :"
+    echo "  hostkit destination reconstruire $d $nom$suite"
+    return 0
+  fi
   echo "Pour la remettre en place : hostkit restaurer $nom $date"
 }
 
@@ -528,6 +557,7 @@ cmd_destination() {
     defaut)    verrou; dest_defaut "$@" ;;
     retirer)   verrou; dest_retirer "${1:-}" ;;
     recuperer) verrou; dest_recuperer "$@" ;;
-    *) die "action inconnue : $action (liste, ajouter, tester, site, defaut, retirer, recuperer)" ;;
+    reconstruire) verrou; dest_reconstruire "$@" ;;
+    *) die "action inconnue : $action (liste, ajouter, tester, site, defaut, retirer, recuperer, reconstruire)" ;;
   esac
 }

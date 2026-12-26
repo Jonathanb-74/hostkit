@@ -6,6 +6,7 @@ FORMAT_DATE='^[0-9]{8}-[0-9]{6}$'
 
 dates_bases()    { sudo find "$SAUVEGARDES_BASES/$1" -maxdepth 1 -type f -name '*.sql.gz' -printf '%f\n' 2>/dev/null | sed 's/\.sql\.gz$//' | grep -E "$FORMAT_DATE" | sort -r || true; }
 dates_fichiers() { sudo find "$SAUVEGARDES_FICHIERS/$1" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | grep -E "$FORMAT_DATE" | sort -r || true; }
+dates_fiches()   { sudo find "$SAUVEGARDES_BASES/$1" -maxdepth 1 -type f -name '*.fiche' -printf '%f\n' 2>/dev/null | sed 's/\.fiche$//' | grep -E "$FORMAT_DATE" | sort -r || true; }
 date_lisible()   { printf '%s/%s/%s %s:%s' "${1:6:2}" "${1:4:2}" "${1:0:4}" "${1:9:2}" "${1:11:2}"; }
 
 lister_sauvegardes() {

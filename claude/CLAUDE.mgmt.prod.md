@@ -25,6 +25,8 @@ Elle tourne sous l'administrateur `@@ADMIN_USER@@`, qui a sudo sans mot de passe
 - `hostkit alertes` : réglages des alertes par mail
 - `hostkit destination` : copies des sauvegardes hors du serveur, et dernier envoi de chaque site.
   `hostkit destination site <nom> <destination>...` choisit où copier un site.
+- `hostkit destination reconstruire <destination>` : réinstalle des sites après la perte d'un serveur. Je la lance
+  moi-même en SSH, car elle demande une clé secrète.
 - `hostkit tunnel <nom> [--domaine <nom complet>]` / `hostkit tunnel-off <nom>` : publier / retirer.
   L'option `--public` ouvre le site à tous : seulement si je le demande explicitement.
 - `hostkit remove <nom>` : arrêter un site ; ses fichiers et sa base sont conservés

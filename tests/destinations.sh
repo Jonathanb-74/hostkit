@@ -47,12 +47,12 @@ en_restic() {
     RESTIC_PASSWORD_FILE="${RESTIC_CLE:-$DEST_CLE}" RESTIC_CACHE_DIR="$T/cache" RESTIC_REPOSITORY="${RESTIC_DEPOT:-$(dest_lire "$d" DEPOT)}" restic "$@")
 }
 # Les chemins de préparation sont ceux de root : on les déplace dans le dossier temporaire
-for f in envoyer dest_recuperer; do eval "$(declare -f "$f" | sed "s#/var/backups/hostkit#$T/tampon#g")"; done
+for f in envoyer telecharger_copie; do eval "$(declare -f "$f" | sed "s#/var/backups/hostkit#$T/tampon#g")"; done
 mkdir -p "$T/tampon"
 
 DATE=20270115-023412
 mkdir -p "$SAUVEGARDES_BASES/b" "$SAUVEGARDES_FICHIERS/b/$DATE/photos"
-echo "INSERT 1;" | gzip > "$SAUVEGARDES_BASES/b/$DATE.sql.gz"; echo "A=1" > "$SAUVEGARDES_BASES/b/$DATE.env"
+echo "INSERT 1;" | gzip > "$SAUVEGARDES_BASES/b/$DATE.sql.gz"; echo "A=1" > "$SAUVEGARDES_BASES/b/$DATE.env"; echo "GIT=x" > "$SAUVEGARDES_BASES/b/$DATE.fiche"
 echo image > "$SAUVEGARDES_FICHIERS/b/$DATE/photos/1.jpg"
 
 egal "destination jamais préparée : échec signalé" "$(envoyer b 2>&1 >/dev/null | grep -c 'jamais préparée' || true)" 2
@@ -67,6 +67,7 @@ mv "$SAUVEGARDES_BASES" "$T/avant-bases"; mv "$SAUVEGARDES_FICHIERS" "$T/avant-f
 dest_recuperer s3 b "$DATE" >/dev/null || true
 egal "base récupérée" "$(zcat "$SAUVEGARDES_BASES/b/$DATE.sql.gz")" "INSERT 1;"
 egal ".env récupéré" "$(cat "$SAUVEGARDES_BASES/b/$DATE.env")" "A=1"
+egal "fiche récupérée" "$(cat "$SAUVEGARDES_BASES/b/$DATE.fiche")" "GIT=x"
 egal "fichiers récupérés" "$(diff -r "$T/avant-fichiers" "$SAUVEGARDES_FICHIERS" && echo oui)" oui
 
 # Un ancien serveur, avec une autre clé, dans la même destination

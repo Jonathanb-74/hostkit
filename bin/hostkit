@@ -25,6 +25,8 @@ source "$HOSTKIT_DIR/lib/fichiers.sh"
 source "$HOSTKIT_DIR/lib/restauration.sh"
 # shellcheck source=../lib/destinations.sh
 source "$HOSTKIT_DIR/lib/destinations.sh"
+# shellcheck source=../lib/reconstruction.sh
+source "$HOSTKIT_DIR/lib/reconstruction.sh"
 # shellcheck source=../lib/page.sh
 source "$HOSTKIT_DIR/lib/page.sh"
 # shellcheck source=../lib/alertes.sh
@@ -79,6 +81,8 @@ Copies hors du serveur (chiffrées) :
   hostkit destination site <projet> <nom>...|defaut|aucune
   hostkit destination recuperer <nom> [<projet>] [<copie>] [--serveur <serveur>]
                                  (propose les serveurs, les projets et les copies)
+  hostkit destination reconstruire <nom> [<site>|--tous] [--copie <copie>] [--serveur <serveur>]
+                                 (réinstalle des sites avec leurs données, après la perte d'un serveur)
 
 Profil prod :
   hostkit new <nom> --git <url-https> [--web] [--db] [--php <version>]
