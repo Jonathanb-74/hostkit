@@ -90,7 +90,7 @@ foreach (array_unique($bases) as $b) {
     echo $b, "\n";
 }'
 
-# sauvegarder_fichiers <nom> : copie les chemins déclarés par le projet
+# sauvegarder_fichiers <nom> [date] : copie les chemins déclarés par le projet
 sauvegarder_fichiers() {
   local nom="$1" source compte temp c bases precedente dest dossier="$SAUVEGARDES_FICHIERS/$1" limite code=0
   local chemins=() sources=() exclus=() liens=()
@@ -111,7 +111,7 @@ sauvegarder_fichiers() {
   sudo install -d -m 700 "$SAUVEGARDES_FICHIERS" "$dossier" || return 1
   precedente=$(sudo find "$dossier" -mindepth 1 -maxdepth 1 -type d -regextype posix-extended -regex '.*/[0-9]{8}-[0-9]{6}' -printf '%f\n' | sort | tail -n 1)
   [[ -z "$precedente" ]] || liens=("--link-dest=$dossier/$precedente")
-  dest="$dossier/$(date +%Y%m%d-%H%M%S)"
+  dest="$dossier/${2:-$(date +%Y%m%d-%H%M%S)}"
   # La lecture se fait sous le compte du projet : un lien piégé ne donne pas accès au reste du serveur.
   # 'env' tient la place du nom de machine attendu par rsync ; tout est local.
   # Code 24 : un fichier a disparu pendant la copie, ce qui est normal sur un site ouvert.

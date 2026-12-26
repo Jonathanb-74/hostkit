@@ -504,6 +504,8 @@ a_sauvegarder() { [[ -n "$(conf_get "$1" DB)" || -n "$(chemins_declares "$1" 2>/
 # sauvegarder <nom> : base compressée, .env et fichiers déclarés, lisibles par root seulement
 sauvegarder() {
   local nom="$1" base dossier env date; date=$(date +%Y%m%d-%H%M%S)
+  # shellcheck disable=SC2034  # lu par hostkit restaurer
+  S_DATE="$date"
   a_sauvegarder "$nom" || { rouge "'$nom' n'a ni base ni fichiers à sauvegarder"; return 1; }
   base=$(conf_get "$nom" DB); dossier="$SAUVEGARDES_BASES/$nom"
   S_FICHIER="$dossier/$date.sql.gz"
@@ -522,7 +524,7 @@ sauvegarder() {
     sudo install -m 600 "$env" "$dossier/$date.env" || return 1
   fi
   sudo find "$dossier" -type f -mtime "+$SAUVEGARDE_JOURS" -delete || return 1
-  sauvegarder_fichiers "$nom"
+  sauvegarder_fichiers "$nom" "$date"
 }
 
 cmd_sauvegarde() {

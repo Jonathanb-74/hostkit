@@ -19,7 +19,9 @@ Elle tourne sous l'administrateur `@@ADMIN_USER@@`, qui a sudo sans mot de passe
 - `hostkit web <nom> [--alias <domaine>]` : site Apache
 - `hostkit workers <nom> scheduler worker reverb` : tâches de fond
 - `hostkit artisan <nom> <commande>` : commande Laravel ponctuelle, seulement si je la demande
-- `hostkit sauvegarde <nom>` : sauvegarde immédiate de la base
+- `hostkit sauvegarde <nom>` : sauvegarde immédiate de la base et des fichiers déclarés
+- `hostkit restaurer <nom>` : liste les sauvegardes. Ne restaure (`hostkit restaurer <nom> <sauvegarde> --oui`)
+  que si je le demande explicitement, après m'avoir dit ce qui sera remplacé.
 - `hostkit tunnel <nom> [--domaine <nom complet>]` / `hostkit tunnel-off <nom>` : publier / retirer.
   L'option `--public` ouvre le site à tous : seulement si je le demande explicitement.
 - `hostkit remove <nom>` : arrêter un site ; ses fichiers et sa base sont conservés

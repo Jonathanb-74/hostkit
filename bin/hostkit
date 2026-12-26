@@ -21,6 +21,8 @@ source "$HOSTKIT_DIR/lib/commun.sh"
 source "$HOSTKIT_DIR/lib/prod.sh"
 # shellcheck source=../lib/fichiers.sh
 source "$HOSTKIT_DIR/lib/fichiers.sh"
+# shellcheck source=../lib/restauration.sh
+source "$HOSTKIT_DIR/lib/restauration.sh"
 # shellcheck source=../lib/page.sh
 source "$HOSTKIT_DIR/lib/page.sh"
 charger_config
@@ -60,6 +62,9 @@ Usage :
   hostkit workers <nom> scheduler|worker|reverb|demon:<script.php>...
                                   (installe les tâches de fond ; - pour les retirer)
   hostkit sauvegarde <nom>|--tous (sauvegarde la base, le .env et les fichiers déclarés)
+  hostkit restaurer <nom>         (liste les sauvegardes)
+  hostkit restaurer <nom> <sauvegarde> [--base] [--fichiers]
+                                  (remet la base et les fichiers, après confirmation)
 
 Profil prod :
   hostkit new <nom> --git <url-https> [--web] [--db] [--php <version>]
@@ -872,6 +877,7 @@ case "$cmd" in
   artisan) cmd_artisan "$@" ;;
   workers) cmd_workers "$@" ;;
   sauvegarde) cmd_sauvegarde "$@" ;;
+  restaurer) cmd_restaurer "$@" ;;
   tunnel)  cmd_tunnel "$@" ;;
   info)    cmd_info "$@" || true ;;
   tunnel-off) cmd_tunnel_off "$@" ;;
@@ -882,5 +888,5 @@ case "$cmd" in
 esac
 
 case "$cmd" in
-  new|remove|web|web-off|db|deploy|workers|sauvegarde|tunnel|tunnel-off|restart|stop) page_rafraichir ;;
+  new|remove|web|web-off|db|deploy|workers|sauvegarde|restaurer|tunnel|tunnel-off|restart|stop) page_rafraichir ;;
 esac

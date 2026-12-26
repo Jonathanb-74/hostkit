@@ -95,17 +95,15 @@ Tout est conservé 14 jours.
 - Si un site a des fichiers non déclarés, hostkit le signale après la mise à jour et sur la page d'état.
 - Ces sauvegardes sont sur le même serveur. Copie-les ailleurs, ou sauvegarde toute la machine.
 
-Pour restaurer une base (cela remplace son contenu actuel) :
+Pour restaurer :
 
 ```bash
-sudo sh -c 'zcat /var/backups/hostkit/bases/blog/DATE.sql.gz | mariadb blog'
+hostkit restaurer blog                             # liste les sauvegardes
+hostkit restaurer blog 20270115-023412             # remet la base et les fichiers
+hostkit restaurer blog 20270115-023412 --base      # la base seulement
+hostkit restaurer blog 20270115-023412 --fichiers  # les fichiers seulement
 ```
 
-Pour remettre un dossier (les fichiers actuels du même nom sont remplacés, les autres sont gardés) :
-
-```bash
-sudo rsync -aR /var/backups/hostkit/fichiers/blog/DATE/./public/uploads /srv/www/blog/site/
-```
-
-Pour une base SQLite, arrête d'abord les tâches de fond du site, et supprime les fichiers `-wal` et
-`-shm` placés à côté d'elle.
+hostkit demande confirmation, ferme le site et sauvegarde d'abord l'état actuel : tu peux donc revenir
+en arrière. La base est entièrement remplacée. Les fichiers ajoutés depuis sont conservés. Le `.env`
+n'est pas touché.
