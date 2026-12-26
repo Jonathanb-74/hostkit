@@ -810,6 +810,7 @@ cmd_list() {
     fi
     printf '%-9s %-26s %-14s %s\n' "${mode:--}" "$web" "${base:--}" "${pub:+https://$pub}"
   done
+  if page_active; then echo; page_adresse; fi
 }
 
 cmd_status() {

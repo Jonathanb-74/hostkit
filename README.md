@@ -107,6 +107,8 @@ hostkit page publier   # la met en ligne, derrière la page de connexion Cloudfl
 Elle montre les projets et leurs liens, les tâches de fond, les sauvegardes et ce qui demande ton
 attention. Elle ne peut rien modifier. Sans publication, elle ne s'ouvre que depuis le serveur.
 
+Son adresse est rappelée en bas de `hostkit list`.
+
 Pour la retirer d'internet : `hostkit page retirer`. Pour la supprimer : `hostkit page desactiver`.
 
 ## Mettre à jour hostkit

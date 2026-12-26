@@ -17,6 +17,15 @@ PAGE_NOM="etat"
 
 page_active() { [[ -e "/etc/apache2/sites-enabled/$PAGE_SITE.conf" ]]; }
 
+# Ligne affichée sous 'hostkit list' ; rien si la page n'est pas installée
+page_adresse() {
+  local public
+  page_active || return 0
+  public=$(conf_get "$PAGE_CONF" TUNNEL)
+  if [[ -n "$public" ]]; then echo "Page d'état : https://$public"
+  else echo "Page d'état : http://$PAGE_NOM.$WEB_DOMAIN (depuis ce serveur seulement ; en ligne : hostkit page publier)"; fi
+}
+
 # ------------------------------------------------------------------ collecte --
 # en_cache <clé> <secondes> <commande>... : garde la sortie des vérifications lentes
 en_cache() {
@@ -205,8 +214,7 @@ page_activer() {
   sudo systemctl start hostkit-etat.service || die "collecte impossible (journalctl -u hostkit-etat -n 30)"
   sudo systemctl enable --now hostkit-etat.timer >/dev/null 2>&1
   page_vhost "$(conf_get "$PAGE_CONF" TUNNEL)"
-  vert "Page d'état active, accessible depuis ce serveur seulement"
-  [[ -n "$(conf_get "$PAGE_CONF" TUNNEL)" ]] || info "Pour l'ouvrir de chez toi, avec page de connexion : hostkit page publier"
+  vert "$(page_adresse)"
 }
 
 # Toujours derrière la page de connexion : il n'y a pas d'option --public
