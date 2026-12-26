@@ -7,6 +7,15 @@ Ils sont dans `/etc/hostkit/hostkit.conf`. Chaque ligne est expliquée dans le f
 
 Après un changement, relance `sudo ./install.sh`, puis `hostkit web <projet>` pour chaque site concerné.
 
+## Fuseau horaire
+
+La première installation le demande et propose `Europe/Paris`. Les heures de sauvegarde et les dates des bases
+en dépendent. Donne le même fuseau à un nouveau serveur qu'à celui qu'il remplace, avant d'y importer des
+données.
+
+Pour le changer plus tard : `sudo ./install.sh --fuseau Europe/Paris`. Attention, les dates déjà enregistrées
+dans les bases peuvent alors s'afficher avec un décalage.
+
 ## Mots de passe et jetons
 
 L'installation crée ces fichiers. Ne les partage pas et ne les ajoute jamais à un dépôt git.

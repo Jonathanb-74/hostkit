@@ -17,7 +17,7 @@ source "$HOSTKIT_DIR/lib/commun.sh"
 DEST="/opt/hostkit"
 UNIT="/etc/systemd/system/claude-rc@.service"
 SAUVEGARDES="/var/backups/hostkit/$(date +%Y%m%d-%H%M%S)"
-SIMULATION=0; BASCULE=0; INTERACTIF=1; OPT_PROFIL=""; OPT_USER=""
+SIMULATION=0; BASCULE=0; INTERACTIF=1; OPT_PROFIL=""; OPT_USER=""; OPT_FUSEAU=""
 A_FAIRE=()   # étapes manuelles rappelées à la fin
 CHANGE=0     # 1 si le dernier installer_fichier a modifié quelque chose
 
@@ -26,6 +26,7 @@ usage() {
 Usage : sudo ./install.sh [options]
   --profil dev|prod   serveur de développement ou de production
   --user <nom>        administrateur : sessions Claude, sudo sans mot de passe
+  --fuseau <nom>      fuseau horaire, ex. Europe/Paris (demandé à la première installation)
   --dry-run           affiche ce qui serait fait, sans rien modifier (sans sudo)
   --non-interactif    ne pose aucune question (valeurs par défaut, secrets à compléter)
   --bascule           autorise le remplacement d'une installation 'projet' existante
@@ -37,6 +38,7 @@ while (( $# )); do
   case "$1" in
     --profil)         OPT_PROFIL="${2:-}"; [[ -n "$OPT_PROFIL" ]] || die "--profil attend dev ou prod"; shift 2 ;;
     --user)           OPT_USER="${2:-}"; [[ -n "$OPT_USER" ]] || die "--user attend un nom"; shift 2 ;;
+    --fuseau)         OPT_FUSEAU="${2:-}"; [[ -n "$OPT_FUSEAU" ]] || die "--fuseau attend un nom, ex. Europe/Paris"; shift 2 ;;
     --dry-run)        SIMULATION=1; shift ;;
     --non-interactif) INTERACTIF=0; shift ;;
     --bascule)        BASCULE=1; shift ;;
@@ -136,6 +138,34 @@ verifier() {
     fi
   fi
   info "Ubuntu OK"
+}
+
+# La base de données suit l'heure du système : le fuseau se choisit avant de la remplir. Ensuite, le
+# changer décale les dates déjà enregistrées ; ce n'est donc fait que sur demande (--fuseau).
+fuseau_valide() { [[ "$1" =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ && -f "/usr/share/zoneinfo/$1" ]]; }
+
+configurer_fuseau() {
+  local actuel voulu="$OPT_FUSEAU"
+  titre "Fuseau horaire"
+  [[ -z "$voulu" ]] || fuseau_valide "$voulu" || die "fuseau inconnu : '$voulu' (liste : timedatectl list-timezones)"
+  actuel=$(timedatectl show -p Timezone --value 2>/dev/null) || actuel=""
+  # Etc/UTC est la valeur d'Ubuntu quand personne n'a choisi
+  if [[ -z "$voulu" && "$actuel" == "Etc/UTC" && ! -f "$HOSTKIT_CONF" ]]; then
+    voulu="Europe/Paris"
+    while true; do
+      demander voulu "Fuseau horaire" '^[A-Za-z0-9_/+-]+$'
+      if fuseau_valide "$voulu"; then break; fi
+      rouge "Fuseau inconnu : '$voulu'"; voulu="Europe/Paris"
+    done
+  fi
+  if [[ -z "$voulu" || "$voulu" == "$actuel" ]]; then info "Fuseau : ${actuel:-inconnu}"; return 0; fi
+  ex timedatectl set-timezone "$voulu"
+  info "Fuseau : $voulu (avant : ${actuel:-inconnu})"
+  # MariaDB ne lit le fuseau qu'à son démarrage
+  if systemctl is-active --quiet mariadb; then
+    ex systemctl restart mariadb
+    avertir "Les dates déjà enregistrées dans les bases peuvent s'afficher avec un décalage : vérifie tes sites"
+  fi
 }
 
 # --------------------------------------------------------- 2. configuration --
@@ -467,6 +497,7 @@ bilan() {
 }
 
 verifier
+configurer_fuseau
 configurer
 installer_paquets
 installer_admin
