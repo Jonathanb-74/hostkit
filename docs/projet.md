@@ -25,7 +25,7 @@ Toutes les lignes sont facultatives. Une ligne inconnue arrête la mise à jour,
 
 | Ligne | Valeur | Sans cette ligne |
 |---|---|---|
-| `TACHES=` | `scheduler`, `worker`, `reverb`, `demon:<script.php>` séparés par des espaces, ou `aucune` | hostkit essaie de deviner, pour Laravel seulement |
+| `TACHES=` | `scheduler`, `worker` (ou `worker:2`, `worker:3`…), `reverb`, `demon:<script.php>` séparés par des espaces, ou `aucune` | hostkit essaie de deviner, pour Laravel seulement |
 | `PREMIERE_FOIS=` | une commande ; la ligne peut être répétée | rien |
 | `APRES=` | une commande ; la ligne peut être répétée | rien |
 | `SAUVEGARDER=` | un dossier ou un fichier du projet, ou `aucune` ; la ligne peut être répétée | hostkit signale les données qu'il pense oubliées |
@@ -34,6 +34,9 @@ Toutes les lignes sont facultatives. Une ligne inconnue arrête la mise à jour,
 
 - **`TACHES`** : hostkit signale celles qui manquent, mais ne les lance pas sans toi. `demon` désigne un
   script PHP qui tourne en continu, par exemple `demon:bin/collecte.php`. Un seul par projet.
+- **Plusieurs workers** : `worker:2` en lance deux, pour qu'une tâche longue ne bloque pas les autres
+  (10 au maximum). Avant de dépasser un worker, règle `retry_after` dans `config/queue.php` au-dessus de
+  la durée de la tâche la plus longue (son `$timeout`). Sinon, la même tâche peut être lancée deux fois.
 - **`APRES`** : la commande est lancée à l'installation, puis à chaque mise à jour. Elle ne doit donc rien créer en double.
 - **`SAUVEGARDER`** : convient aussi aux bases SQLite, copiées sans risque même pendant leur utilisation.
 - **Les commandes** sont lancées avec bash, à la racine du projet, sans personne pour répondre à une
@@ -75,6 +78,9 @@ commandes tournent sous un même compte, sans sudo. Les pages web n'accèdent qu
    propre ligne avec #. Seules ces lignes existent :
    TACHES=         scheduler, worker, reverb, demon:<script.php> séparés par des espaces, ou aucune.
                    Mets toujours cette ligne. Un seul démon possible, chemin relatif à la racine.
+                   worker:2 lance deux workers (10 au maximum), seulement si une tâche longue bloquerait
+                   les autres. Dans ce cas, vérifie que retry_after (config/queue.php) dépasse le plus
+                   long $timeout des tâches, et que deux tâches peuvent tourner en même temps.
    PREMIERE_FOIS=  commande lancée une seule fois, à l'installation (ligne répétable), avant que
                    j'aie pu remplir la configuration de production
    APRES=          commande lancée à chaque mise à jour, après migrate (ligne répétable), et aussi à

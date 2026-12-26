@@ -55,6 +55,8 @@ printf '[program:blog-scheduler]\ncommand=x\n[program:blog]\ncommand=/usr/bin/ph
 essai "conserve les tâches installées" "hostkit workers blog scheduler demon:bin/demon.php worker reverb"
 printf '[program:blog-%s]\ncommand=x\n' scheduler worker reverb > "$t/programmes.conf"
 essai "tout est déjà lancé" ""
+printf 'numprocs=3\n[program:blog-worker]\ncommand=x\nnumprocs=2\n[program:blog-reverb]\ncommand=x\nnumprocs=4\n' > "$t/programmes.conf"
+essai "plusieurs workers suffisent" "hostkit workers blog worker:2 reverb scheduler"
 
 # Le projet déclare ses tâches : on ne devine plus rien
 mkdir "$t/site/.git"; rm "$t/programmes.conf"
@@ -62,12 +64,20 @@ DECLARE="scheduler demon:bin/collecte.php"
 essai "tâches déclarées" "hostkit workers blog scheduler demon:bin/collecte.php"
 printf '[program:blog]\ncommand=/usr/bin/php8.5 %s/bin/collecte.php\n' "$t/site" > "$t/programmes.conf"
 essai "démon déjà lancé" "hostkit workers blog demon:bin/collecte.php scheduler"
+printf '[program:blog-scheduler]\ncommand=x\n[program:blog-worker]\ncommand=x\nnumprocs=1\n' > "$t/programmes.conf"
+DECLARE="scheduler worker:2"
+essai "un worker de plus demandé" "hostkit workers blog scheduler worker:2"
+sed -i 's/numprocs=1/numprocs=2/' "$t/programmes.conf"
+essai "nombre de workers atteint" ""
+DECLARE="scheduler worker:1"
+essai "plus de workers que demandé" ""
 DECLARE="aucune"
 essai "aucune tâche déclarée" ""
-for bon in "scheduler worker reverb" "demon:bin/x.php" aucune; do
+for bon in "scheduler worker reverb" "scheduler worker:2" "worker:10" "demon:bin/x.php" aucune; do
   if valider_taches "$bon"; then echo "ok     accepté : $bon"; else echo "ÉCHEC  $bon"; echecs=1; fi
 done
-for mauvais in "schedulr" "demon:" "demon:/etc/x.php" "demon:../x.php" "demon:a.php demon:b.php" "worker;reboot"; do
+for mauvais in "schedulr" "demon:" "demon:/etc/x.php" "demon:../x.php" "demon:a.php demon:b.php" "worker;reboot" \
+    "worker:" "worker:0" "worker:11" "worker:02" "worker:deux" "worker:2x" "workers" "worker worker:2"; do
   if valider_taches "$mauvais"; then echo "ÉCHEC  accepté à tort : $mauvais"; echecs=1; else echo "ok     refusé : $mauvais"; fi
 done
 exit "$echecs"

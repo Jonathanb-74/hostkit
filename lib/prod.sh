@@ -187,19 +187,29 @@ creer_env() {
 #   APRES=<commande>    après les migrations (répétable), exécutée sous le compte du site
 #   FRONT=non           ne pas compiler le front (npm)
 #   VERIFIER=/chemin    page à tester à la fin (défaut : /)
-# TACHES= : 'aucune', ou scheduler, worker, reverb et au plus un demon:<script.php>
+WORKERS_MAX=10
+# Nombre de workers demandés par une tâche : 'worker' (un seul) ou 'worker:<nombre>'
+nombre_workers() {
+  [[ "$1" != worker ]] || { echo 1; return 0; }
+  [[ "$1" =~ ^worker:([1-9][0-9]?)$ ]] && (( BASH_REMATCH[1] <= WORKERS_MAX )) || return 1
+  echo "${BASH_REMATCH[1]}"
+}
+
+# TACHES= : 'aucune', ou scheduler, worker[:<nombre>], reverb et au plus un demon:<script.php>
 valider_taches() {
-  local t demons=0
+  local t demons=0 workers=0
   [[ "$1" != "aucune" ]] || return 0
   for t in $1; do
     case "$t" in
-      scheduler|worker|reverb) ;;
+      scheduler|reverb) ;;
+      worker*) nombre_workers "$t" >/dev/null || return 1
+               workers=$((workers + 1)) ;;
       demon:?*) [[ "$t" =~ ^demon:[A-Za-z0-9._/-]+$ && "$t" != demon:/* && "$t" != *..* ]] || return 1
                 demons=$((demons + 1)) ;;
       *) return 1 ;;
     esac
   done
-  (( demons <= 1 ))
+  (( demons <= 1 && workers <= 1 ))
 }
 
 lire_recette() {
@@ -398,9 +408,11 @@ fichier_programmes() { printf '/etc/supervisor/conf.d/hostkit-%s.conf' "$1"; }
 
 # Tâches installées, telles que 'hostkit workers' les attend (une par ligne)
 taches_installees() {
-  local nom="$1" f; f=$(fichier_programmes "$nom")
+  local nom="$1" f nombre; f=$(fichier_programmes "$nom")
   [[ -f "$f" ]] || return 0
-  sed -nE "s/^\[program:$nom-(scheduler|worker|reverb)\]\$/\1/p" "$f"
+  nombre=$(sed -nE "/^\[program:$nom-worker\]\$/,/^numprocs=/s/^numprocs=([0-9]+)\$/\1/p" "$f")
+  sed -nE "s/^\[program:$nom-(scheduler|worker|reverb)\]\$/\1/p" "$f" \
+    | if (( ${nombre:-1} > 1 )); then sed "s/^worker\$/worker:$nombre/"; else cat; fi
   sed -nE "/^\[program:$nom\]\$/,/^command=/s#^command=[^ ]+ $(dossier_projet "$nom")/(.+)\$#demon:\1#p" "$f"
 }
 
@@ -435,12 +447,30 @@ taches_utiles() {
   if grep -qE 'broadcasting\.default.*\breverb\b' <<< "$sortie"; then echo reverb; fi
 }
 
+# taches_absentes <tâches installées> : parmi les tâches lues sur l'entrée standard, celles qui manquent.
+# Le serveur peut lancer plus de workers que le projet n'en demande, pas moins.
+taches_absentes() {
+  local installees="$1" t present
+  present=$(grep '^worker' <<< "$installees") || present=""
+  if [[ -n "$present" ]]; then present=$(nombre_workers "$present" || echo 1); fi
+  while IFS= read -r t; do
+    case "$t" in
+      "") ;;
+      worker*) if (( $(nombre_workers "$t") > ${present:-0} )); then echo "$t"; fi ;;
+      *) grep -qxF -e "$t" <<< "$installees" || echo "$t" ;;
+    esac
+  done
+}
+
 # Signale les tâches de fond manquantes. Ne les lance jamais : pendant une migration, elles
 # tourneraient en double avec celles de l'ancien serveur.
 signaler_taches() {
   local nom="$1" installees manquantes
   installees=$(taches_installees "$nom")
-  manquantes=$(taches_utiles "$nom" | grep -vxF -e "${installees:--}") || return 0
+  manquantes=$(taches_utiles "$nom" | taches_absentes "$installees")
+  [[ -n "$manquantes" ]] || return 0
+  # Plus de workers qu'aujourd'hui : le nouveau nombre remplace l'ancien
+  if grep -q '^worker' <<< "$manquantes"; then installees=$(sed '/^worker/d' <<< "$installees"); fi
   rouge "Tâches de fond à lancer, le site en a besoin : $(paste -sd' ' <<< "$manquantes")"
   if grep -qx reverb <<< "$manquantes" && [[ -z "$(conf_get "$nom" WEB_WS_PROXY)" ]]; then
     echo "  hostkit web $nom --ws-proxy <port libre>"
@@ -468,8 +498,8 @@ cmd_workers() {
 
 # installer_taches <nom> <tâche>...
 installer_taches() {
-  local nom="$1" t tmp f dossier compte php port modele journal script; shift
-  (( $# )) || die "indique les tâches : scheduler, worker, reverb, demon:<script.php>, ou - pour tout retirer"
+  local nom="$1" t tmp f dossier compte php port modele journal script nombre workers=0; shift
+  (( $# )) || die "indique les tâches : scheduler, worker ou worker:<nombre>, reverb, demon:<script.php>, ou - pour tout retirer"
   f=$(fichier_programmes "$nom"); dossier=$(dossier_projet "$nom")
   if [[ "$1" == "-" ]]; then
     sudo rm -f "$f"; sudo supervisorctl update >/dev/null; vert "Tâches de fond de '$nom' retirées"; return 0
@@ -484,9 +514,12 @@ installer_taches() {
   tmp=$(mktemp)
   echo "; Généré par 'hostkit workers $nom' : ne pas modifier à la main" > "$tmp"
   for t in "$@"; do
-    script=""
+    script=""; nombre=1
     case "$t" in
-      scheduler|worker) modele="laravel-$t" ;;
+      scheduler) modele="laravel-scheduler" ;;
+      worker*) nombre=$(nombre_workers "$t") || die "nombre de workers invalide : '$t' (worker, ou worker:2 à worker:$WORKERS_MAX)"
+               (( workers == 0 )) || die "indique une seule fois les workers, avec leur nombre : worker:2"
+               workers=$nombre; t="worker"; modele="laravel-worker" ;;
       reverb) modele="laravel-reverb"; [[ -n "$port" ]] || die "fixe d'abord le port : hostkit web $nom --ws-proxy <port>" ;;
       demon:*) modele="demon-php"; script="${t#demon:}"; valider_root "$script"
                tester "$nom" -f "$dossier/$script" || die "script introuvable : $script" ;;
@@ -497,13 +530,20 @@ installer_taches() {
     elif est_site "$nom"; then journal="/var/log/supervisor/$nom-$t.log"
     else journal="$dossier/storage/logs/$t.log"; fi
     rendre "supervisor/$modele.conf" NOM="$nom" DOSSIER="$dossier" UTILISATEUR="$compte" PHP_VERSION="$php" \
-      PORT="$port" SCRIPT="$script" JOURNAL="$journal" ARRET_MAX=30000 >> "$tmp" || die "modèle $modele invalide"
+      PORT="$port" SCRIPT="$script" JOURNAL="$journal" NOMBRE="$nombre" ARRET_MAX=30000 >> "$tmp" || die "modèle $modele invalide"
     echo >> "$tmp"
   done
+  if [[ -f "$f" ]] && grep -q "^\[program:$nom-worker\]" "$f" && ! cmp -s "$tmp" "$f"; then
+    info "Un worker occupé finit d'abord sa tâche : cela peut être long, laisse la commande se terminer"
+  fi
   sudo install -m 644 "$tmp" "$f"; rm -f "$tmp"
   sudo supervisorctl reread >/dev/null || die "configuration supervisor invalide : $f"
   sudo supervisorctl update >/dev/null
   vert "Tâches de fond de '$nom' : $*"
+  if (( workers > 1 )); then
+    info "Avec plusieurs workers, le réglage retry_after du projet (config/queue.php) doit dépasser la durée"
+    info "de sa tâche la plus longue. Sinon, une tâche en cours peut être lancée une deuxième fois."
+  fi
 }
 
 # -------------------------------------------------------------- sauvegardes --

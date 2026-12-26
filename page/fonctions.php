@@ -48,7 +48,24 @@ function repond(?string $code): bool
 
 function nomTache(string $t): string
 {
+    if (preg_match('/^worker:(\d+)$/', $t, $m)) {
+        return $m[1] === '1' ? 'Worker' : $m[1].' workers';
+    }
+
     return ['scheduler' => 'Planificateur', 'worker' => 'Worker', 'reverb' => 'Reverb', 'demon' => 'Démon'][$t] ?? $t;
+}
+
+/** Tâches regroupées par nom : [nom => ['total' => n, 'marche' => n]]. Un projet peut avoir plusieurs workers. */
+function tachesGroupees(array $taches): array
+{
+    $g = [];
+    foreach ($taches as $t) {
+        $g[$t['nom']] ??= ['total' => 0, 'marche' => 0];
+        $g[$t['nom']]['total']++;
+        $g[$t['nom']]['marche'] += in_array($t['etat'], ['RUNNING', 'STARTING'], true) ? 1 : 0;
+    }
+
+    return $g;
 }
 
 /** Points à vérifier : liste de [projet ou null, message]. */
@@ -89,9 +106,10 @@ function alertes(array $etat, int $maintenant): array
         if ($p['session'] === 'failed') {
             $a[] = [$p['nom'], 'La session Claude est en échec'];
         }
-        foreach ($p['taches'] as $t) {
-            if (! in_array($t['etat'], ['RUNNING', 'STARTING'], true)) {
-                $a[] = [$p['nom'], nomTache($t['nom'])." à l'arrêt"];
+        foreach (tachesGroupees($p['taches']) as $nom => $t) {
+            $arret = $t['total'] - $t['marche'];
+            if ($arret > 0) {
+                $a[] = [$p['nom'], nomTache($nom).($t['total'] > 1 ? " : $arret sur {$t['total']}" : '')." à l'arrêt"];
             }
         }
         if ($prod && $p['taches_manquantes']) {

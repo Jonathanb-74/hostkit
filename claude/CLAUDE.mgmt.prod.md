@@ -17,7 +17,8 @@ Elle tourne sous l'administrateur `@@ADMIN_USER@@`, qui a sudo sans mot de passe
 - `hostkit list`, `hostkit status <nom>`, `hostkit logs <nom>` : état et diagnostic
 - `hostkit new <nom> --git <url-https> --web --db` : nouveau site (l'option `--php <version>` est possible)
 - `hostkit web <nom> [--alias <domaine>]` : site Apache
-- `hostkit workers <nom> scheduler worker reverb` : tâches de fond
+- `hostkit workers <nom> scheduler worker reverb` : tâches de fond (`worker:2` pour deux workers). La liste
+  remplace toute la précédente : redonne aussi les tâches à garder.
 - `hostkit artisan <nom> <commande>` : commande Laravel ponctuelle, seulement si je la demande
 - `hostkit sauvegarde <nom>` : sauvegarde immédiate de la base et des fichiers déclarés
 - `hostkit restaurer <nom>` : liste les sauvegardes. Ne restaure (`hostkit restaurer <nom> <sauvegarde> --oui`)

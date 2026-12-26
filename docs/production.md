@@ -32,6 +32,8 @@ hostkit new blog --git https://github.com/moi/blog --web --db
 - **Tâches de fond Laravel** : si le site semble en avoir besoin, hostkit le signale après chaque mise à
   jour et donne la commande, par exemple `hostkit workers blog scheduler worker`. Il ne les lance pas
   seul : si tu déplaces un site, arrête d'abord celles de l'ancien serveur.
+- **Plusieurs workers** : `hostkit workers blog scheduler worker:2` en lance deux. Redonne toute la liste :
+  elle remplace la précédente. Lis d'abord la [précaution à prendre](projet.md#le-fichier-hostkit).
 
 ## Publier un site
 

@@ -94,9 +94,10 @@ if (is_array($etat)) {
         <?php } ?>
       </td>
       <td data-l="Tâches de fond">
-        <?php foreach ($p['taches'] as $t) {
-            $ok = in_array($t['etat'], ['RUNNING', 'STARTING'], true); ?>
-        <div><?= e(nomTache($t['nom'])) ?> <span class="etat <?= $ok ? 'ok' : 'ko' ?>"><?= $ok ? 'en marche' : "à l'arrêt" ?></span></div>
+        <?php foreach (tachesGroupees($p['taches']) as $nom => $t) {
+            $ok = $t['marche'] === $t['total'];
+            $texte = $ok ? 'en marche' : ($t['marche'] ? "{$t['marche']} sur {$t['total']} en marche" : "à l'arrêt"); ?>
+        <div><?= e(nomTache($t['total'] > 1 ? "$nom:{$t['total']}" : $nom)) ?> <span class="etat <?= $ok ? 'ok' : 'ko' ?>"><?= e($texte) ?></span></div>
         <?php } ?>
         <?php foreach ($p['taches_manquantes'] as $t) { ?>
         <div><?= e(nomTache($t)) ?> <span class="etat <?= $prod ? 'ko' : 'neutre' ?>">pas lancé</span></div>

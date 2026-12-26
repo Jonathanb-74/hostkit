@@ -91,7 +91,8 @@ etat_projet() {
       | jq -Rnc --arg n "$nom" '[inputs | split("\t") | {nom:(.[0] | ltrimstr($n) | ltrimstr("-") | if . == "" then "demon" else . end), etat:.[1]}]')
     # Refait à chaque nouvelle version, sinon une fois par heure
     utiles=$(en_cache "taches-$nom-${commit:-aucun}" 3600 taches_utiles "$nom" | sed 's/^demon:.*/demon/')
-    manquantes=$(jq -r '.[].nom' <<< "$taches" | { grep -vxF -f - <(printf '%s\n' "$utiles") || true; } | sed '/^$/d')
+    # Plusieurs workers : 'worker:<nombre>', comme dans .hostkit
+    manquantes=$(taches_absentes "$(jq -r 'group_by(.nom)[] | .[0].nom + (if length > 1 then ":\(length)" else "" end)' <<< "$taches")" <<< "$utiles")
   fi
 
   if [[ "$type" != gestion ]]; then

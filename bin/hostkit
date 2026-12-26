@@ -65,8 +65,9 @@ Usage :
   hostkit tunnel <nom>            (publie https://<nom><suffixe>.<zone> via Cloudflare Tunnel + Access)
   hostkit tunnel-off <nom>        (retire la publication : DNS, route du tunnel, app Access)
 
-  hostkit workers <nom> scheduler|worker|reverb|demon:<script.php>...
-                                  (installe les tâches de fond ; - pour les retirer)
+  hostkit workers <nom> scheduler|worker[:<nombre>]|reverb|demon:<script.php>...
+                                  (installe les tâches de fond, ex. worker:2 pour deux workers ;
+                                  - pour les retirer)
   hostkit sauvegarde <nom>|--tous (sauvegarde la base, le .env et les fichiers déclarés)
   hostkit restaurer <nom>         (liste les sauvegardes)
   hostkit restaurer <nom> <sauvegarde> [--base] [--fichiers]
