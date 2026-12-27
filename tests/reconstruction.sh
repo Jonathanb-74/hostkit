@@ -17,6 +17,8 @@ compte_site() { echo "hostkit-test-inexistant-$1"; }
 racine_site() { echo "$T/$1"; }
 en_compte() { local n="$1" s="$2"; shift 2; (cd "$T/$n/$s" && "$@"); }
 en_site() { local n="$1"; shift; en_compte "$n" site "$@"; }
+# shellcheck source=../lib/bases.sh
+source "$HOSTKIT_DIR/lib/bases.sh"
 # shellcheck source=../lib/reconstruction.sh
 source "$HOSTKIT_DIR/lib/reconstruction.sh"
 

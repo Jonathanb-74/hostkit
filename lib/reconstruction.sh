@@ -11,36 +11,18 @@ fiche_lire() { sudo sed -n "s/^$2=//p" "$1" | tail -n 1; }
 
 # Remet le .env de la copie, avec les nouveaux accès à la base. Aucune valeur n'est affichée.
 remettre_env() {
-  local nom="$1" source="$2" base mdp="" ligne cle sortie="" vues=" "
+  local nom="$1" source="$2" base mdp="" sortie laravel=0
   base=$(conf_get "$nom" DB)
   if [[ -n "$base" ]]; then
     mdp=$(en_compte "$nom" . sed -n 's/^password="\(.*\)"$/\1/p' .my.cnf)
     [[ -n "$mdp" ]] || die "accès à la base de '$nom' introuvable"
   fi
-  while IFS= read -r ligne || [[ -n "$ligne" ]]; do
-    if [[ -n "$base" && "$ligne" =~ ^[[:space:]]*(DB_HOST|DB_PORT|DB_SOCKET|DB_DATABASE|DB_USERNAME|DB_PASSWORD|DB_URL|DATABASE_URL)= ]]; then
-      cle="${BASH_REMATCH[1]}"
-      case "$cle" in
-        DB_HOST)     ligne="DB_HOST=localhost" ;;
-        DB_PORT)     ligne="DB_PORT=3306" ;;
-        DB_DATABASE) ligne="DB_DATABASE=$base" ;;
-        DB_USERNAME) ligne="DB_USERNAME=web_$base" ;;
-        DB_PASSWORD) ligne="DB_PASSWORD=$mdp" ;;
-        # Une adresse complète contiendrait les anciens accès, et passerait avant les autres réglages
-        *)           ligne="# $cle retiré par hostkit" ;;
-      esac
-      [[ "$vues" != *" $cle "* ]] || continue
-      vues+="$cle "
-    fi
-    sortie+="$ligne"$'\n'
-  done < <(sudo cat "$source")
-  if [[ -n "$base" ]] && en_site "$nom" test -f artisan; then
-    [[ "$vues" == *" DB_DATABASE "* ]] || sortie+="DB_DATABASE=$base"$'\n'
-    [[ "$vues" == *" DB_USERNAME "* ]] || sortie+="DB_USERNAME=web_$base"$'\n'
-    [[ "$vues" == *" DB_PASSWORD "* ]] || sortie+="DB_PASSWORD=$mdp"$'\n'
-  fi
+  if [[ -n "$base" ]]; then
+    if en_site "$nom" test -f artisan; then laravel=1; fi
+    sortie=$(sudo cat "$source" | env_avec_base "$base" "$mdp" "$laravel") || die "lecture du .env impossible"
+  else sortie=$(sudo cat "$source") || die "lecture du .env impossible"; fi
   # shellcheck disable=SC2016
-  printf '%s' "$sortie" | en_site "$nom" bash -c 'umask 077; cat > .env.hostkit && chmod 600 .env.hostkit && mv .env.hostkit .env' \
+  printf '%s\n' "$sortie" | en_site "$nom" bash -c 'umask 077; cat > .env.hostkit && chmod 600 .env.hostkit && mv .env.hostkit .env' \
     || die "écriture du .env impossible"
   info ".env d'origine remis${base:+, avec les nouveaux accès à la base}"
 }

@@ -15,7 +15,7 @@ Utilise uniquement la commande `hostkit` pour gérer les projets (`projet` est u
 - `hostkit new <nom> --web --db` : projet avec site Apache et base MariaDB
 - `hostkit web <nom> [--root <dossier>] [--alias <domaine>]` : créer / mettre à jour le site Apache
 - `hostkit web-off <nom>` : désactiver le site
-- `hostkit db <nom>` : créer la base MariaDB du projet
+- `hostkit db <nom>` : créer la base MariaDB du projet et son compte réservé, et remplir son `.env` Laravel
 - `hostkit tunnel <nom>` : publier le projet sur https://<nom>@@CF_SUFFIX@@.@@CF_ZONE@@ (protégé par Cloudflare Access)
 - `hostkit tunnel-off <nom>` : retirer la publication
 - `hostkit alertes` : réglages des alertes par mail

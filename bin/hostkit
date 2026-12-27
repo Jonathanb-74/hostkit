@@ -17,6 +17,8 @@ export PATH="$PATH:$HOME/.local/bin:/usr/local/sbin:/usr/sbin:/sbin"
 HOSTKIT_DIR="$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")"
 # shellcheck source=../lib/commun.sh
 source "$HOSTKIT_DIR/lib/commun.sh"
+# shellcheck source=../lib/bases.sh
+source "$HOSTKIT_DIR/lib/bases.sh"
 # shellcheck source=../lib/prod.sh
 source "$HOSTKIT_DIR/lib/prod.sh"
 # shellcheck source=../lib/fichiers.sh
@@ -60,7 +62,8 @@ Usage :
   hostkit web <nom> [--root <dossier>] [--alias <domaine>]... [--ws-proxy <port>|-]
                                   (crée / met à jour le site Apache du projet)
   hostkit web-off <nom>           (désactive le site Apache du projet)
-  hostkit db <nom>                (crée la base MariaDB du projet si elle n'existe pas)
+  hostkit db <nom> [--env]        (crée la base MariaDB du projet et son compte réservé, et remplit le .env
+                                  Laravel ; --env : remplace l'accès déjà présent dans le .env)
 
   hostkit tunnel <nom>            (publie https://<nom><suffixe>.<zone> via Cloudflare Tunnel + Access)
   hostkit tunnel-off <nom>        (retire la publication : DNS, route du tunnel, app Access)
@@ -472,23 +475,23 @@ do_web_off() {
 
 cmd_web_off() { valider_nom "${1:-}"; prerequis; verrou; do_web_off "$1"; }
 
-do_db() {
-  local nom="$1" base="${1//-/_}"
-  if mariadb -N -e "SHOW DATABASES LIKE '$base'" | grep -qx "$base"; then
-    info "Base MariaDB '$base' déjà existante"
-  else
-    mariadb -e "CREATE DATABASE \`$base\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-    info "Base MariaDB '$base' créée"
-  fi
-  conf_set "$nom" DB "$base"
-  vert "Base : $base (utilisateur MariaDB et mot de passe dans ~/.my.cnf)"
-}
-
+# hostkit db <nom> [--env]
 cmd_db() {
-  valider_nom "${1:-}"
-  if est_site "$1"; then prerequis; exiger_site "$1"; verrou; creer_base_site "$1"; return 0; fi
-  [[ -d "$PROJETS_DIR/$1" ]] || die "projet '$1' introuvable"
-  prerequis_db; verrou; do_db "$1"
+  local nom="" forcer=0
+  while (( $# )); do
+    case "$1" in
+      --env) forcer=1; shift ;;
+      -*)    die "option inconnue : $1" ;;
+      *)     [[ -z "$nom" ]] || die "un seul nom de projet attendu"; nom="$1"; shift ;;
+    esac
+  done
+  valider_nom "$nom"
+  if est_site "$nom"; then
+    (( ! forcer )) || die "--env est réservé au développement"
+    prerequis; exiger_site "$nom"; verrou; creer_base_site "$nom"; return 0
+  fi
+  [[ -d "$PROJETS_DIR/$nom" ]] || die "projet '$nom' introuvable"
+  prerequis_db; verrou; do_db "$nom" "$forcer"
 }
 
 # --------------------------------------------------------------- cloudflare --
@@ -792,10 +795,13 @@ cmd_info() {
   else
     echo "Public  : non publié"
   fi
-  if [[ -n "$base" ]]; then
-    echo "Base    : $base  (MariaDB sur localhost, utilisateur et mot de passe dans ~/.my.cnf, à ne jamais afficher ni commiter)"
+  if [[ -z "$base" ]]; then
+    echo "Base    : aucune ('hostkit db $nom' la crée avec un compte réservé, et remplit le .env Laravel)"
+  elif [[ -f "$(fichier_acces_base "$nom")" ]]; then
+    echo "Base    : $base  (MariaDB sur localhost, compte web_$base réservé au projet, à ne jamais afficher ni commiter)"
+    echo "          accès : $(fichier_acces_base "$nom") ; bases de test permises : ${base}_test, ${base}_testing..."
   else
-    echo "Base    : aucune"
+    echo "Base    : $base  (MariaDB sur localhost, sans compte réservé : 'hostkit db $nom' le crée)"
   fi
   [[ -z "$al" ]] || echo "Alias Apache : ${al//,/ }"
   return 0

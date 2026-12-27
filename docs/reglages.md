@@ -22,7 +22,8 @@ L'installation crée ces fichiers. Ne les partage pas et ne les ajoute jamais à
 
 | Fichier | Contenu |
 |---|---|
-| `~/.my.cnf` | accès à la base de données |
+| `~/.my.cnf` | accès à toutes les bases, pour toi et hostkit seulement |
+| `~/.config/hostkit/bases/` | accès de chaque projet à sa propre base, en développement |
 | `~/.git-credentials` | [jeton GitHub](github.md), en développement |
 | `~/.config/cloudflare/env` | jeton Cloudflare |
 | `/etc/hostkit/destinations/` | adresses et identifiants des [copies hors du serveur](sauvegardes.md), clé de chiffrement |
@@ -42,6 +43,21 @@ password="ton-mot-de-passe"
 # ~/.config/cloudflare/env
 CF_API_TOKEN=ton-jeton
 ```
+
+## Bases de données en développement
+
+`hostkit db blog` (ou `hostkit new blog --db`) crée la base `blog` et un compte `web_blog` qui n'accède qu'à elle
+et à ses bases de test (`blog_test`, `blog_testing`…). Ainsi, une faille dans un projet n'ouvre pas les autres bases.
+
+Pour Laravel, l'accès est mis dans le `.env` s'il n'en a pas encore. Si le `.env` a déjà un autre accès, hostkit
+n'y touche pas. Pour passer un ancien projet sur son compte réservé :
+
+```bash
+hostkit db blog --env
+```
+
+Les données ne changent pas, et l'ancien `.env` est gardé dans `~/.config/hostkit/bases/`.
+Relance ensuite les tâches de fond du projet, s'il en a.
 
 ## Où sont les fichiers
 
@@ -80,6 +96,7 @@ conservés, et `projet` continue de fonctionner comme alias de `hostkit`.
 tests/rendu.sh
 tests/confiance.sh
 tests/github.sh
+tests/bases.sh
 tests/taches.sh
 tests/page.sh
 tests/fichiers.sh

@@ -141,17 +141,12 @@ cloner_site() {
 # ------------------------------------------------------------ base et .env --
 creer_base_site() {
   local nom="$1" base="${1//-/_}" c mdp
-  case "$base" in mysql|sys|information_schema|performance_schema) die "nom réservé par MariaDB : $base" ;; esac
   c="web_$base"
   if en_compte "$nom" . test -f .my.cnf; then
     info "Base '$base' déjà configurée"
   else
     mdp=$(openssl rand -hex 24)
-    # Requêtes par l'entrée standard : le mot de passe n'apparaît pas dans 'ps'.
-    # Dans GRANT, « _ » est un joker : il est échappé pour ne viser que cette base.
-    sudo mariadb <<<"CREATE DATABASE IF NOT EXISTS \`$base\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE OR REPLACE USER '$c'@'localhost' IDENTIFIED BY '$mdp';
-GRANT ALL PRIVILEGES ON \`${base//_/\\_}\`.* TO '$c'@'localhost';" || die "création de la base impossible"
+    creer_compte_base "$base" "$mdp"
     # shellcheck disable=SC2016
     printf '[client]\nuser=%s\npassword="%s"\n' "$c" "$mdp" \
       | en_compte "$nom" . bash -c 'umask 077; cat > .my.cnf' || die "enregistrement des identifiants impossible"
