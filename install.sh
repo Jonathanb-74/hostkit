@@ -457,7 +457,7 @@ installer_claude() {
   installer_fichier_claude "$TMP/mgmt.md" "$PROJETS_DIR/mgmt/CLAUDE.md"
 
   if (( CONSIGNES_CHANGEES )); then
-    A_FAIRE+=("Consignes de Claude mises à jour : quand il n'y travaille pas, relancer chaque session (hostkit restart <projet>)")
+    A_FAIRE+=("Consignes de Claude mises à jour : quand il n'y travaille pas, relancer les sessions (hostkit restart --tous)")
   fi
 
   local args=(setup)

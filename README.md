@@ -71,6 +71,7 @@ Tu peux aussi utiliser les commandes :
 | Voir tous les projets | `hostkit list` |
 | Comprendre un problème | `hostkit status blog` |
 | Redémarrer une session | `hostkit restart blog` |
+| Redémarrer toutes les sessions | `hostkit restart --tous` |
 | Publier en ligne | `hostkit tunnel blog` |
 | Retirer de la publication | `hostkit tunnel-off blog` |
 | Retirer un projet | `hostkit remove blog` |
@@ -124,6 +125,16 @@ sudo ./install.sh
 Tes réglages, tes projets et tes mots de passe sont conservés.
 Les consignes de Claude (`CLAUDE.md` et `settings.json`) suivent la nouvelle version si tu ne les as pas
 modifiées. Sinon, elles sont gardées et l'installation affiche les différences.
+
+Les sessions ouvertes gardent les anciennes consignes. Pour les relancer, en SSH, quand Claude ne travaille
+sur aucun projet :
+
+```bash
+hostkit restart --tous
+```
+
+Tout travail en cours dans une session est interrompu. Les sessions que tu avais arrêtées le restent, et les
+sites, bases et tâches de fond ne sont pas touchés.
 
 ## En savoir plus
 

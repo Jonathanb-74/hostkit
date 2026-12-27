@@ -10,7 +10,8 @@ Utilise uniquement la commande `hostkit` pour gérer les projets (`projet` est u
 - `hostkit new <nom> --spawn worktree` : une copie git par session (le dépôt doit avoir au moins un commit)
 - `hostkit list` : liste des projets et état de leurs services
 - `hostkit status <nom>` / `hostkit logs <nom>` : diagnostic
-- `hostkit restart <nom>` : redémarrer un projet
+- `hostkit restart <nom>` : redémarrer un projet. `hostkit restart --tous` les redémarre tous, mais ne se lance
+  pas depuis une session Claude : donne-moi la commande à lancer en SSH.
 - `hostkit stop <nom>` / `hostkit remove <nom>` : arrêter / désactiver un projet
 - `hostkit new <nom> --web --db` : projet avec site Apache et base MariaDB
 - `hostkit web <nom> [--root <dossier>] [--alias <domaine>]` : créer / mettre à jour le site Apache

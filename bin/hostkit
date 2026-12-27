@@ -55,7 +55,7 @@ Usage :
   hostkit status <nom>
   hostkit logs <nom>
   hostkit attach <nom>
-  hostkit restart <nom>
+  hostkit restart <nom>|--tous    (--tous : toutes les sessions, sauf celles que tu as arrêtées ; en SSH)
   hostkit stop <nom> [--force]
   hostkit remove <nom> [--force]  (arrête et désactive service + site ; dossier et base conservés)
 
@@ -855,7 +855,39 @@ cmd_attach() {
   exec tmux -L "$1" attach -t "$1"
 }
 
+# Sessions à relancer avec --tous : en marche ou en échec, les protégées (mgmt) en dernier
+sessions_a_relancer() {
+  local d nom fin=()
+  for d in "$PROJETS_DIR"/*/; do
+    [[ -d "$d" ]] || continue
+    nom=$(basename "$d")
+    case "$(etat "$nom")" in active|activating|failed) ;; *) continue ;; esac
+    if est_protege "$nom"; then fin+=("$nom"); else echo "$nom"; fi
+  done
+  if (( ${#fin[@]} )); then printf '%s\n' "${fin[@]}"; fi
+}
+
+# Une session Claude se couperait elle-même avant la fin
+dans_une_session() { grep -qs 'claude-rc@' /proc/self/cgroup; }
+
+restart_tous() {
+  local nom noms=() echecs=()
+  ! dans_une_session || die "à lancer en SSH : depuis une session Claude, la commande se couperait elle-même"
+  prerequis; verrou
+  mapfile -t noms < <(sessions_a_relancer)
+  (( ${#noms[@]} )) || { info "Aucune session en marche"; return 0; }
+  info "Sessions à relancer : ${noms[*]}"
+  for nom in "${noms[@]}"; do
+    printf '\n%s\n' "== $nom"
+    { sudo systemctl restart "$(service "$nom")" && attendre_demarrage "$nom"; } || echecs+=("$nom")
+  done
+  echo
+  (( ${#echecs[@]} == 0 )) || die "sessions à vérifier avec 'hostkit status <projet>' : ${echecs[*]}"
+  vert "${#noms[@]} session(s) relancée(s)"
+}
+
 cmd_restart() {
+  if [[ "${1:-}" == "--tous" ]]; then restart_tous; return; fi
   valider_nom "${1:-}"; refuser_site "$1"; prerequis; verrou
   sudo systemctl restart "$(service "$1")"
   attendre_demarrage "$1"

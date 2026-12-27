@@ -98,6 +98,7 @@ tests/confiance.sh
 tests/github.sh
 tests/bases.sh
 tests/consignes.sh
+tests/sessions.sh
 tests/taches.sh
 tests/page.sh
 tests/fichiers.sh
