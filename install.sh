@@ -471,7 +471,7 @@ installer_claude() {
     en_admin "$DEST/bin/hostkit" "${args[@]}" || die "'hostkit setup' a échoué"
   fi
 
-  [[ -f "$ADMIN_HOME/.claude/.credentials.json" ]] || A_FAIRE+=("Connecter Claude, en tant que $ADMIN_USER : claude auth login")
+  [[ -f "$ADMIN_HOME/.claude/.credentials.json" ]] || A_FAIRE+=("Se déconnecter du serveur puis se reconnecter en tant que $ADMIN_USER : sans cela, la commande claude est introuvable" "Connecter Claude : claude auth login")
   [[ -f "$ADMIN_HOME/.config/claude-rc/mgmt.env" ]] || A_FAIRE+=("Démarrer la session de management : hostkit new mgmt")
   A_FAIRE+=("Créer la routine quotidienne si elle n'existe pas : $DEST/claude/routine-maj.md")
 }
