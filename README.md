@@ -33,7 +33,8 @@ cd hostkit
 sudo ./install.sh
 ```
 
-Réponds aux questions. En cas de doute, garde la valeur proposée.
+Réponds aux questions. En cas de doute, garde la valeur proposée. Pour un serveur de développement, prépare
+d'abord ton [jeton GitHub](docs/github.md), si tes dépôts sont privés ou si tu veux y pousser ton travail.
 Pour voir ce qui sera fait sans rien modifier : `./install.sh --dry-run`.
 
 **2. Reconnecte-toi au serveur** avec l'utilisateur choisi pendant l'installation, puis connecte ton
@@ -124,6 +125,7 @@ Tes réglages, tes projets et tes mots de passe sont conservés.
 
 ## En savoir plus
 
+- [Connecter GitHub](docs/github.md)
 - [Serveur de production](docs/production.md)
 - [Préparer un projet pour hostkit](docs/projet.md)
 - [Copier les sauvegardes hors du serveur](docs/sauvegardes.md)

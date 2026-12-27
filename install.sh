@@ -13,6 +13,8 @@ export PATH="$PATH:/usr/local/sbin:/usr/sbin:/sbin"
 HOSTKIT_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=lib/commun.sh
 source "$HOSTKIT_DIR/lib/commun.sh"
+# shellcheck source=lib/github.sh
+source "$HOSTKIT_DIR/lib/github.sh"
 
 DEST="/opt/hostkit"
 UNIT="/etc/systemd/system/claude-rc@.service"
@@ -504,6 +506,7 @@ installer_admin
 installer_hostkit
 titre "Secrets"
 configurer_mariadb
+configurer_github
 configurer_cloudflare
 configurer_services
 installer_claude
