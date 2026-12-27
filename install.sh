@@ -15,12 +15,15 @@ HOSTKIT_DIR="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 source "$HOSTKIT_DIR/lib/commun.sh"
 # shellcheck source=lib/github.sh
 source "$HOSTKIT_DIR/lib/github.sh"
+# shellcheck source=lib/consignes.sh
+source "$HOSTKIT_DIR/lib/consignes.sh"
 
 DEST="/opt/hostkit"
 UNIT="/etc/systemd/system/claude-rc@.service"
 SAUVEGARDES="/var/backups/hostkit/$(date +%Y%m%d-%H%M%S)"
 SIMULATION=0; BASCULE=0; INTERACTIF=1; OPT_PROFIL=""; OPT_USER=""; OPT_FUSEAU=""
 A_FAIRE=()   # étapes manuelles rappelées à la fin
+CONSIGNES_CHANGEES=0
 CHANGE=0     # 1 si le dernier installer_fichier a modifié quelque chose
 
 usage() {
@@ -432,18 +435,6 @@ configurer_prod() {
 }
 
 # ---------------------------------------------------------------- 8. Claude --
-# Un fichier déjà présent et différent n'est jamais écrasé : la différence est affichée
-installer_fichier_claude() {
-  local src="$1" dest="$2"
-  if [[ -f "$dest" ]] && ! cmp -s "$src" "$dest"; then
-    avertir "$dest existe et diffère du modèle : conservé"
-    diff -u --label "actuel" --label "modèle hostkit" "$dest" "$src" || true
-    A_FAIRE+=("Comparer $dest avec le modèle de hostkit (différences affichées plus haut)")
-    return 0
-  fi
-  installer_fichier "$src" "$dest" 644 "$ADMIN_USER"
-}
-
 installer_claude() {
   titre "Claude Code"
   if [[ -x "$ADMIN_HOME/.local/bin/claude" ]]; then
@@ -464,6 +455,10 @@ installer_claude() {
   installer_fichier_claude "$TMP/global.md" "$ADMIN_HOME/.claude/CLAUDE.md"
   installer_fichier_claude "$HOSTKIT_DIR/claude/settings.json" "$ADMIN_HOME/.claude/settings.json"
   installer_fichier_claude "$TMP/mgmt.md" "$PROJETS_DIR/mgmt/CLAUDE.md"
+
+  if (( CONSIGNES_CHANGEES )); then
+    A_FAIRE+=("Consignes de Claude mises à jour : quand il n'y travaille pas, relancer chaque session (hostkit restart <projet>)")
+  fi
 
   local args=(setup)
   (( ! BASCULE )) || args+=(--bascule)

@@ -122,6 +122,8 @@ sudo ./install.sh
 ```
 
 Tes réglages, tes projets et tes mots de passe sont conservés.
+Les consignes de Claude (`CLAUDE.md` et `settings.json`) suivent la nouvelle version si tu ne les as pas
+modifiées. Sinon, elles sont gardées et l'installation affiche les différences.
 
 ## En savoir plus
 
